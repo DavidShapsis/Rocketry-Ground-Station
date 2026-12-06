@@ -1,0 +1,14 @@
+# local runtime files
+logs/
+settings.json
+updater_settings.json
+updater_log.txt
+app_code/
+app_code_previous/
+app_code_new/
+# build output
+.venv/
+build/
+dist/
+*.spec
+__pycache__/

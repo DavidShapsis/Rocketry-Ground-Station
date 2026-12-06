@@ -1,0 +1,11 @@
+{
+  "enabled": false,
+  "id": "v4_example",
+  "name": "Example: future rocket over the LoRa bridge",
+  "link": "serial_bridge",
+  "format": "csv",
+  "fields": ["t_ms", "state", "kf_alt_m", "kf_vel_mps", "vbat_mv", "soc_pct", "roll", "pitch", "gimbal_x_deg", "gimbal_y_deg", "event"],
+  "lora_from": 3,
+  "baud": 115200,
+  "notes": "Copy this file, set enabled to true, and list the CSV columns your rocket sends. Unknown columns (like gimbal_x_deg) show up in the All fields tab and the log."
+}

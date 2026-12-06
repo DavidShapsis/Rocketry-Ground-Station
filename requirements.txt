@@ -1,0 +1,16 @@
+# Rocket Ground Station dependencies (Python 3.12, Windows 10 or 11)
+pyserial==3.5
+
+# Bluetooth for Model Rocket V2. bleak 3.0.1 is the last release whose docs
+# list Windows 10 support (3.0.2+ say Windows 11 only), and PyWinRT 3.2.1 is
+# the last release before PyWinRT 4.0. Pinned so the Windows 10 laptop works.
+bleak==3.0.1
+winrt-runtime==3.2.1; sys_platform == "win32"
+winrt-Windows.Devices.Bluetooth==3.2.1; sys_platform == "win32"
+winrt-Windows.Devices.Bluetooth.Advertisement==3.2.1; sys_platform == "win32"
+winrt-Windows.Devices.Bluetooth.GenericAttributeProfile==3.2.1; sys_platform == "win32"
+winrt-Windows.Devices.Enumeration==3.2.1; sys_platform == "win32"
+winrt-Windows.Devices.Radios==3.2.1; sys_platform == "win32"
+winrt-Windows.Foundation==3.2.1; sys_platform == "win32"
+winrt-Windows.Foundation.Collections==3.2.1; sys_platform == "win32"
+winrt-Windows.Storage.Streams==3.2.1; sys_platform == "win32"

@@ -119,7 +119,7 @@ FIELD_LABELS = {
 FIELD_ORDER = ["state", "event", "alt_m", "vel_mps", "vbat_v", "soc_pct", "rssi_dbm", "snr_db",
                "roll_deg", "pitch_deg", "yaw_deg", "t_ms"]
 
-DEFAULT_LAYOUT = {"left": True, "right": True, "vel": True, "ctx": True,
+DEFAULT_LAYOUT = {"left": True, "right": True, "vel": True, "ctx": True, "log": True,
                   "left_w": 320, "right_w": 360, "vel_frac": 0.55}
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 
@@ -586,6 +586,7 @@ class App(tk.Tk):
         f = self.fonts
         pal = lambda: self.pal
         self._custom = []
+        self._gated = []
 
         def custom(w):
             self._custom.append(w)
@@ -702,20 +703,30 @@ class App(tk.Tk):
         # ---- right: controls on top, events / raw / fields below
         right = self.right = ttk.Frame(self.hpane, style="Bg.TFrame")
         right.columnconfigure(0, weight=1)
-        right.rowconfigure(2, weight=1)
-        rh = ttk.Frame(right, padding=(6, 6))
-        rh.grid(row=0, column=0, sticky="ew")
-        custom(IconButton(rh, "right", pal, lambda: self.right_var.set(False))).pack(side="left")
-        ttk.Label(rh, text="CONTROLS AND LOG", style="Muted.TLabel", font=f["label"]).pack(side="left", padx=6)
-        self.ctx_btn = custom(IconButton(rh, "up", pal, self.toggle_ctx))
-        self.ctx_btn.pack(side="right")
+        right.rowconfigure(4, weight=1)
+
+        def bar(row, title, cmd, collapse_panel=False):
+            fr = ttk.Frame(right, padding=(6, 4))
+            fr.grid(row=row, column=0, sticky="ew", pady=(0 if row == 0 else 6, 0))
+            if collapse_panel:
+                custom(IconButton(fr, "right", pal, lambda: self.right_var.set(False))).pack(side="left")
+            lbl = ttk.Label(fr, text=title, style="Muted.TLabel", font=f["label"], cursor="hand2")
+            lbl.pack(side="left", padx=6)
+            btn = custom(IconButton(fr, "up", pal, cmd))
+            btn.pack(side="right")
+            for w in (fr, lbl):
+                w.bind("<Button-1>", lambda e: cmd())
+            return btn
+        self.ctx_btn = bar(0, "CONTROLS", self.toggle_ctx, collapse_panel=True)
         self.ctx = ttk.Frame(right, style="Bg.TFrame")
-        self.ctx.grid(row=1, column=0, sticky="ew", pady=(6, 6))
+        self.ctx.grid(row=1, column=0, sticky="ew", pady=(6, 0))
         self._build_v2_panel()
         self._build_bridge_panel()
         self._build_sim_panel()
-        nb = ttk.Notebook(right)
-        nb.grid(row=2, column=0, sticky="nsew")
+        self.log_btn = bar(3, "LOG", self.toggle_log)
+        self.log_spacer = ttk.Frame(right, style="Bg.TFrame")
+        nb = self.log_nb = ttk.Notebook(right)
+        nb.grid(row=4, column=0, sticky="nsew", pady=(4, 0))
         ev, raw, fl = ttk.Frame(nb), ttk.Frame(nb), ttk.Frame(nb)
         nb.add(ev, text="Events")
         nb.add(raw, text="Raw")
@@ -736,11 +747,26 @@ class App(tk.Tk):
         self.fields_tv.bind("<Configure>", self._fit_fields)
 
         self.apply_layout()
+        self._set_controls_ready(False)
 
     def _fit_fields(self, e):
         w = max(140, e.width - 4)
         self.fields_tv.column("field", width=int(w * 0.52))
         self.fields_tv.column("value", width=w - int(w * 0.52))
+
+    def toggle_log(self):
+        self.layout["log"] = not self.layout.get("log", True)
+        self._show_log()
+
+    def _show_log(self):
+        if self.layout.get("log", True):
+            self.log_spacer.grid_remove()
+            self.log_nb.grid()
+            self.log_btn.set_kind("up")
+        else:
+            self.log_nb.grid_remove()
+            self.log_spacer.grid(row=4, column=0, sticky="nsew")   # keeps the bars at the top
+            self.log_btn.set_kind("down")
 
     def toggle_ctx(self):
         self.layout["ctx"] = not self.layout.get("ctx", True)
@@ -797,6 +823,7 @@ class App(tk.Tk):
                 self.vpane.add(self.vel_chart, minsize=100, stretch="always")
                 self.after(50, self._place_vel_sash)
             self._show_ctx()
+            self._show_log()
             self._mark_dirty()
         finally:
             self._layout_busy = False
@@ -858,8 +885,34 @@ class App(tk.Tk):
             t.see("end")
             t.after_idle(lambda: t.yview_moveto(1.0))   # line heights settle after wrapping
 
+    def _placeholder(self, outer, text):
+        """'Not connected' note shown in a control box until its link is up."""
+        fr = ttk.Frame(outer)
+        dot = self.style(tk.Label(fr, text="\u25cf", font=self.fonts["bold"]), bg="panel", fg="muted")
+        dot.pack(side="left", padx=(0, 6))
+        col = ttk.Frame(fr)
+        col.pack(side="left", fill="x", expand=True)
+        ttk.Label(col, text="Not connected", font=self.fonts["bold"]).pack(anchor="w")
+        lbl = ttk.Label(col, text=text + " Press Connect.", style="Muted.TLabel", justify="left")
+        lbl.pack(anchor="w")
+        outer.bind("<Configure>", lambda e: lbl.configure(wraplength=max(120, e.width - 50)), add="+")
+        return fr
+
+    def _set_controls_ready(self, ready):
+        for body, note in self._gated:
+            if ready:
+                note.grid_remove()
+                body.grid(row=0, column=0, sticky="ew")
+            else:
+                body.grid_remove()
+                note.grid(row=0, column=0, sticky="ew", pady=4)
+        self._controls_ready = ready
+
     def _build_v2_panel(self):
-        p = self.v2_panel = ttk.LabelFrame(self.ctx, text="V2 rocket controls", padding=6)
+        outer = self.v2_panel = ttk.LabelFrame(self.ctx, text="V2 rocket controls", padding=6)
+        outer.columnconfigure(0, weight=1)
+        p = ttk.Frame(outer)
+        self._gated.append((p, self._placeholder(outer, "Rocket controls appear once the rocket is connected.")))
         for c in range(6):
             p.columnconfigure(c, weight=1)
 
@@ -904,7 +957,10 @@ class App(tk.Tk):
         b("Rollback", lambda: self.v2("rollback"), 9, 3, 3)
 
     def _build_bridge_panel(self):
-        p = self.bridge_panel = ttk.LabelFrame(self.ctx, text="LoRa bridge", padding=6)
+        outer = self.bridge_panel = ttk.LabelFrame(self.ctx, text="LoRa bridge", padding=6)
+        outer.columnconfigure(0, weight=1)
+        p = ttk.Frame(outer)
+        self._gated.append((p, self._placeholder(outer, "Bridge status and uplink appear once the bridge is connected.")))
         p.columnconfigure(1, weight=1)
         self.bridge_lbl = ttk.Label(p, text="Bridge: no heartbeat yet", style="Muted.TLabel")
         self.bridge_lbl.grid(row=0, column=0, columnspan=3, sticky="w")
@@ -924,7 +980,10 @@ class App(tk.Tk):
                                          self.bridge_lbl.configure(wraplength=max(120, e.width - 20))))
 
     def _build_sim_panel(self):
-        p = self.sim_panel = ttk.LabelFrame(self.ctx, text="Simulator", padding=6)
+        outer = self.sim_panel = ttk.LabelFrame(self.ctx, text="Simulator", padding=6)
+        outer.columnconfigure(0, weight=1)
+        p = ttk.Frame(outer)
+        self._gated.append((p, self._placeholder(outer, "Launch appears once the simulator is running.")))
         ttk.Button(p, text="Launch", style="Danger.TButton", command=self.sim_launch).pack(side="left", fill="x",
                                                                                           expand=True, padx=2)
         ttk.Button(p, text="Restart", command=self.sim_restart).pack(side="left", fill="x", expand=True, padx=2)
@@ -1185,6 +1244,11 @@ class App(tk.Tk):
         self._styled = [(w, r) for w, r in self._styled if w is not self.link_dot]
         self.style(self.link_dot, bg="panel", fg=color)
         self.link_lbl.configure(text=text)
+        # once shown, controls stay up through a drop or reconnect scan (the next
+        # command reconnects); they hide again on Disconnect
+        was = getattr(self, "_controls_ready", False)
+        self._set_controls_ready(self.link is not None and
+                                 (level == "good" or (was and level in ("bad", "busy"))))
 
     # ------------------------------------------------------------------ V2 actions
     def v2(self, action, *args):

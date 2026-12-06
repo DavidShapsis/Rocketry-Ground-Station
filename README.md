@@ -11,7 +11,7 @@ One Windows program for every rocket:
 | Wi-Fi UDP | Future Pi Zero or ESP32 telemetry | UDP port 5005 |
 | Simulator | None | Fake V3 flight for testing the screen |
 
-What it shows: flight state, altitude AGL, max altitude, vertical velocity (estimated from altitude when the rocket does not send one), flight timer, battery, LoRa RSSI/SNR, packet rate, time since the last packet, live altitude and velocity graphs with event markers, an event log, the raw packets, and every field the rocket sends. Every session is saved to `logs\` as a CSV (written line by line, so a crash or a dead battery loses nothing) plus an event text file. **Open flight log...** plots a saved file: a V3 `flight_NNN.csv` from the SD card, a V2 `flight_log_N.txt`, or a session log from this program.
+What it shows: flight state, altitude AGL, max altitude, vertical velocity (estimated from altitude when the rocket does not send one), flight timer, battery, LoRa RSSI/SNR, packet rate, time since the last packet, live altitude and velocity graphs with event markers, an event log, the raw packets, and every field the rocket sends. Every session is saved to `logs\` as a CSV (written line by line, so a crash or a dead battery loses nothing) plus an event text file. **Open flight log** plots a saved file: a V3 `flight_NNN.csv` from the SD card, a V2 `flight_log_N.txt`, or a session log from this program.
 
 **Screen layout:** the left (telemetry) and right (controls and log) panels close with the small arrow in their header and reopen from the strip left on the edge of the window. Drag the gaps between panels, or between the two graphs, to resize. The Velocity graph switch hides the second graph. The menu (three lines, top left) opens **Update from repo**, **Settings** and **Paths and info** (current session log, logs folder, app folder, which code is running). **Settings** has pages for the profile, units (meters or feet), the Light/Dark theme slider, sounds, altitude/velocity text size, V2 ARM and Disarm button colors, panel switches, **Reset layout**, Update from repo and the logs folder. The layout is remembered.
 
@@ -42,7 +42,7 @@ Windows SmartScreen may warn the first time because the .exe is not code-signed:
 
 ### Update from repo
 
-Open the menu (three lines, top left) and choose **Update from repo...**. The link starts as https://github.com/DavidShapsis/Rocketry-Ground-Station; change it if the code moves, and the new link is remembered.
+Open the menu (three lines, top left) and choose **Update from repo**. The link starts as https://github.com/DavidShapsis/Rocketry-Ground-Station; change it if the code moves, and the new link is remembered.
 
 * **Check** shows the latest commit on GitHub.
 * **Fetch and install** downloads the repo, finds the folder with `ground_station.py`, checks every file compiles and that everything it imports is inside the .exe, asks you to confirm, installs it, and offers a restart.
@@ -103,7 +103,7 @@ The program replaces the Ground Pico W: it talks to the rocket's `rocketv2` BLE 
 
 * **Turn off or unplug the Ground Pico W** first. The rocket accepts one Bluetooth connection at a time.
 * The laptop needs Bluetooth 4.0 or newer with Bluetooth Low Energy. If it has none, any Windows-compatible USB Bluetooth 4.0+ adapter works.
-* Range is pad range. V2 has no in-flight radio downlink; use it to check, arm and update on the pad, then **Open flight log...** on the file from the rocket afterwards.
+* Range is pad range. V2 has no in-flight radio downlink; use it to check, arm and update on the pad, then **Open flight log** on the file from the rocket afterwards.
 
 Controls (same rules as the Ground Pico):
 
@@ -116,7 +116,7 @@ Controls (same rules as the Ground Pico):
 | Disarm, Lock, Eject, Free | Same letters as before; Eject asks first; the rocket ignores servo commands while armed |
 | Test mode | Toggles M1 / M0 |
 | Drop (ft), Timeout (s) | T and O commands, 0.5 to 50 ft and 1 to 120 s, only while disarmed |
-| Update files... | Over-the-air upload of rocket `.py` files (not main.py, updater.py, boot.py), 64 KB max each, SHA-256 checked, then asks to reboot |
+| Update files | Over-the-air upload of rocket `.py` files (not main.py, updater.py, boot.py), 64 KB max each, SHA-256 checked, then asks to reboot |
 | Rollback, Reboot rocket | K and R on the update channel |
 
 The update passcode must match `UPDATE_PASS` in the rocket's `updater.py` (default `changeme123`). It is saved in `settings.json` next to the program.

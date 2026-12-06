@@ -648,11 +648,11 @@ class App(tk.Tk):
         self.log_error = None
 
         self.main_menu = tk.Menu(self, tearoff=0)
-        self.main_menu.add_command(label="Update from repo...", command=self.open_updater)
+        self.main_menu.add_command(label="Update from repo", command=self.open_updater)
         self.main_menu.add_command(label="Settings", command=lambda: self.open_settings("Rocket"))
         self.main_menu.add_command(label="Paths and info", command=lambda: self.open_settings("Paths and info"))
         self.main_menu.add_separator()
-        self.main_menu.add_command(label="Open flight log...", command=self.open_flight_log)
+        self.main_menu.add_command(label="Open flight log", command=self.open_flight_log)
         self.main_menu.add_command(label="Open logs folder", command=self.open_logs_folder)
 
         # ---------------- body: [rail] [left | center | right] [rail]
@@ -707,7 +707,7 @@ class App(tk.Tk):
         self.window_var = tk.StringVar(value=self.settings.get("window", "Last 2 min"))
         ttk.Combobox(bar, textvariable=self.window_var, state="readonly", width=12,
                      values=[w[0] for w in WINDOWS]).pack(side="left")
-        ttk.Button(bar, text="Open flight log...", command=self.open_flight_log).pack(side="left", padx=6)
+        ttk.Button(bar, text="Open flight log", command=self.open_flight_log).pack(side="left", padx=6)
         self.live_view_btn = ttk.Button(bar, text="Back to live", command=self.close_file_view)
         self.view_lbl = ttk.Label(bar, text="", style="Muted.TLabel")
         self.view_lbl.pack(side="left", padx=4)
@@ -983,7 +983,7 @@ class App(tk.Tk):
         eye = IconButton(p, "eye", lambda: self.pal, toggle_pass)
         self._custom.append(eye)
         eye.grid(row=8, column=5, sticky="w", padx=2)
-        b("Update files...", self.v2_update, 9, 0, 3)
+        b("Update files", self.v2_update, 9, 0, 3)
         b("Rollback", lambda: self.v2("rollback"), 9, 3, 3)
 
     def _build_bridge_panel(self):
@@ -1146,7 +1146,7 @@ class App(tk.Tk):
         ttk.Label(fr, text="Fetch the newest ground station code from the GitHub repo. The old code is kept "
                            "so you can restore it.", style="Muted.TLabel", wraplength=420,
                   justify="left").grid(row=2, column=0, columnspan=3, sticky="w", pady=4)
-        ttk.Button(fr, text="Update from repo...", style="Accent.TButton",
+        ttk.Button(fr, text="Update from repo", style="Accent.TButton",
                    command=self.open_updater).grid(row=3, column=0, sticky="w", pady=8)
 
         # Paths and info

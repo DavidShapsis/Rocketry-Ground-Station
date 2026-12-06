@@ -68,6 +68,8 @@ BUILTIN_PROFILES = [
         "name": "Model Rocket V2 (Pico W Bluetooth)",
         "link": "ble_rocketv2",
         "ble_name": "rocketv2",
+        "settings_fields": [{"key": "ble_name", "label": "Rocket hostname (Bluetooth name)",
+                             "default": "rocketv2"}],
         "notes": "Talks straight to the rocket Pico W over this laptop's Bluetooth. "
                  "Pad range only. Unplug or turn off the Ground Pico W so it does "
                  "not hold the connection.",
@@ -97,6 +99,7 @@ BUILTIN_PROFILES = [
         "link": "udp",
         "format": "auto",
         "udp_port": 5005,
+        "settings_fields": [{"key": "udp_port", "label": "Listen port", "default": 5005, "type": "int"}],
         "notes": "Listens on UDP port 5005 on every network adapter. Each datagram "
                  "holds one or more JSON / key=value lines.",
     },

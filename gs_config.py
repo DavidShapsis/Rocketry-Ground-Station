@@ -7,7 +7,7 @@ import tkinter.font as tkfont
 
 APP_NAME = "Rocket Ground Station"
 
-VERSION = "1.3"
+VERSION = "1.4"
 
 PALETTES = {
     "night": {

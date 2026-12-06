@@ -56,7 +56,7 @@ class App(LayoutMixin, ControlsMixin, SettingsMixin, TelemetryMixin, AlertsMixin
 
         fam, mono = ui_font(), mono_font()
         self.fonts = {
-            "small": (fam, 9), "norm": (fam, 10), "bold": (fam, 10, "bold"),
+            "small": (fam, 9), "norm": (fam, 10), "bold": (fam, 10, "bold"), "axis": (fam, 11, "bold"),
             "label": (fam, 9, "bold"), "big": (fam, 30, "bold"), "mid": (fam, 16, "bold"),
             "state": (fam, 20, "bold"), "mono": (mono, 9), "title": (fam, 12, "bold"),
         }
@@ -70,6 +70,12 @@ class App(LayoutMixin, ControlsMixin, SettingsMixin, TelemetryMixin, AlertsMixin
         self.sound_var = tk.BooleanVar(value=self.settings.get("sound", True))
         self.units_var = tk.StringVar(value=self.units)
         self.layout = dict(DEFAULT_LAYOUT)
+        try:   # 1.333 = 96 dpi; Windows 125% / 150% scaling raises it
+            self.ui_scale = max(1.0, float(self.tk.call("tk", "scaling")) / 1.3333)
+        except (tk.TclError, ValueError):
+            self.ui_scale = 1.0
+        self.layout["left_w"] = int(DEFAULT_LAYOUT["left_w"] * self.ui_scale)
+        self.layout["right_w"] = int(DEFAULT_LAYOUT["right_w"] * self.ui_scale)
         self.layout.update(self.settings.get("layout") or {})
         self.left_var = tk.BooleanVar(value=self.layout["left"])
         self.right_var = tk.BooleanVar(value=self.layout["right"])
@@ -189,6 +195,7 @@ class App(LayoutMixin, ControlsMixin, SettingsMixin, TelemetryMixin, AlertsMixin
         st.configure("TButton", background=p["panel2"], foreground=p["fg"], padding=(8, 4))
         st.map("TButton", background=[("active", p["grid"]), ("disabled", p["panel"])],
                foreground=[("disabled", p["muted"])])
+        st.configure("Small.TButton", padding=(8, 1), font=self.fonts["small"])
         st.configure("Accent.TButton", background=p["accent"], foreground="#ffffff")
         st.map("Accent.TButton", background=[("active", p["accent"])])
         st.configure("Arm.TButton", background=ARM_COLORS[self.arm_color_var.get()], foreground="#ffffff")
@@ -305,8 +312,27 @@ class App(LayoutMixin, ControlsMixin, SettingsMixin, TelemetryMixin, AlertsMixin
         else:
             self.disconnect()
 
+    def profile_field(self, fd, profile=None):
+        """Saved value of a profile's connection field (hostname, port...), or its default."""
+        prof = profile or self.profile
+        saved = self.settings.get("profile_fields", {}).get(prof["id"], {}).get(fd["key"], "")
+        return saved if str(saved).strip() != "" else fd.get("default", "")
+
+    def effective_profile(self):
+        """The selected profile with the values from Settings > Rocket applied."""
+        prof = dict(self.profile)
+        for fd in prof.get("settings_fields", []):
+            val = self.profile_field(fd, prof)
+            if fd.get("type") == "int":
+                try:
+                    val = int(str(val).strip())
+                except ValueError:
+                    val = fd.get("default")
+            prof[fd["key"]] = val
+        return prof
+
     def connect(self):
-        prof = self.profile
+        prof = self.effective_profile()
         link = prof["link"]
         try:
             if link in ("serial_bridge", "serial"):

@@ -94,8 +94,11 @@ class SettingsMixin:
         self.set_profile_cb.grid(row=1, column=1, columnspan=2, sticky="ew", pady=4, padx=(10, 0))
         self.set_profile_cb.bind("<<ComboboxSelected>>",
                                  lambda e: self._select_profile_name(self.set_profile_cb.get()))
+        self.set_fields = ttk.Frame(fr)                  # hostname etc., only for profiles that need it
+        self.set_fields.grid(row=2, column=0, columnspan=3, sticky="ew")
+        self.set_fields.columnconfigure(1, weight=1)
         self.set_notes = ttk.Label(fr, text="", style="Muted.TLabel", justify="left", wraplength=420)
-        self.set_notes.grid(row=2, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        self.set_notes.grid(row=3, column=0, columnspan=3, sticky="w", pady=(8, 0))
         self._refresh_settings_profile()
 
         # Display
@@ -210,6 +213,21 @@ class SettingsMixin:
         if self.link is not None:
             note = "Disconnect to change the profile.\n\n" + note
         self.set_notes.configure(text=note)
+        self._build_profile_fields()
+
+    def _build_profile_fields(self):
+        """Rebuild the connection fields (e.g. hostname) for the selected profile."""
+        for w in self.set_fields.winfo_children():
+            w.destroy()
+        state = "disabled" if self.link is not None else "normal"
+        for i, fd in enumerate(self.profile.get("settings_fields", []) if self.profile else []):
+            ttk.Label(self.set_fields, text=fd["label"]).grid(row=i, column=0, sticky="w", pady=4)
+            var = tk.StringVar(value=str(self.profile_field(fd)))
+            ent = ttk.Entry(self.set_fields, textvariable=var, state=state)
+            ent.grid(row=i, column=1, sticky="ew", pady=4, padx=(10, 0))
+            var.trace_add("write", lambda *a, fd=fd, var=var, pid=self.profile["id"]:
+                          self.settings.setdefault("profile_fields", {}).setdefault(pid, {}).__setitem__(
+                              fd["key"], var.get().strip()))
 
     def open_logs_folder(self):
         path = os.path.join(gs_core.app_dir(), "logs")

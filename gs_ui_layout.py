@@ -2,6 +2,7 @@
 resizable panels, the CONTROLS / LOG sections, and the scrolling text boxes."""
 
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import ttk
 
 from gs_config import APP_NAME, WINDOWS, DEFAULT_LAYOUT
@@ -123,7 +124,7 @@ class LayoutMixin:
                                                opaqueresize=True), bg="panel")
         self.vpane.grid(row=1, column=0, sticky="nsew", pady=(6, 0))
         self.alt_chart = self.style(Chart(self.vpane, "Altitude"), bg="panel")
-        self.vel_chart = self.style(Chart(self.vpane, "Vertical velocity"), bg="panel")
+        self.vel_chart = self.style(Chart(self.vpane, "Vertical velocity", "Velocity"), bg="panel")
         for c in (self.alt_chart, self.vel_chart):
             c.bind("<Configure>", lambda e: self._mark_dirty())
 
@@ -142,6 +143,7 @@ class LayoutMixin:
             btn.pack(side="right")
             for w in (fr, lbl):
                 w.bind("<Button-1>", lambda e: cmd())
+            btn.bar_frame = fr
             return btn
         self.ctx_btn = bar(0, "CONTROLS", self.toggle_ctx, collapse_panel=True)
         self.ctx = ttk.Frame(right, style="Bg.TFrame")
@@ -151,11 +153,15 @@ class LayoutMixin:
         self._build_sim_panel()
         self.log_btn = bar(2, "LOG", self.toggle_log)
         nb = self.log_nb = ttk.Notebook(right)
+        self.log_clear_btn = ttk.Button(right, text="Clear", style="Small.TButton", command=self.clear_log)
         nb.grid(row=3, column=0, sticky="nsew", pady=(4, 0))
         ev, raw, fl = ttk.Frame(nb), ttk.Frame(nb), ttk.Frame(nb)
         nb.add(ev, text="Events")
         nb.add(raw, text="Raw")
         nb.add(fl, text="All fields")
+        self.log_clear_bar_btn = ttk.Button(self.log_btn.bar_frame, text="Clear", style="Small.TButton",
+                                            command=self.clear_log)
+        nb.bind("<Configure>", lambda e: self._place_clear(), add="+")
         self.events_txt = self._text(ev)
         self.raw_txt = self._text(raw)
         tvf = ttk.Frame(fl)
@@ -187,6 +193,38 @@ class LayoutMixin:
         self.fields_tv.column("field", width=int(w * 0.52))
         self.fields_tv.column("value", width=w - int(w * 0.52))
 
+    def _place_clear(self):
+        """Clear sits beside the log tabs when there is room, otherwise in the LOG bar,
+        so it never covers a tab (matters when Windows scales text up)."""
+        if not self.layout.get("log", True):
+            self.log_clear_btn.place_forget()
+            self.log_clear_bar_btn.pack_forget()
+            return
+        fnt = tkfont.Font(font=self.fonts["norm"])
+        tabs = sum(fnt.measure(self.log_nb.tab(i, "text")) + 26 for i in range(self.log_nb.index("end")))
+        need = tabs + self.log_clear_btn.winfo_reqwidth() + 8
+        if self.log_nb.winfo_width() >= need:
+            self.log_clear_bar_btn.pack_forget()
+            self.log_clear_btn.place(in_=self.log_nb, relx=1.0, x=-2, y=1, anchor="ne")
+            self.log_clear_btn.lift()
+        else:
+            self.log_clear_btn.place_forget()
+            self.log_clear_bar_btn.pack(side="right", padx=(0, 6), before=self.log_btn)
+
+    def clear_log(self):
+        """Clear the log tab you are looking at. Session log files are not touched."""
+        tab = self.log_nb.index(self.log_nb.select())
+        if tab == 2:
+            self.fields_tv.delete(*self.fields_tv.get_children())
+            return
+        t = self.events_txt if tab == 0 else self.raw_txt
+        t.configure(state="normal")
+        t.delete("1.0", "end")
+        t.configure(state="disabled")
+        self._follow[str(t)] = True
+        if tab == 1:
+            self._raw_lines = 0
+
     def toggle_log(self):
         self.layout["log"] = not self.layout.get("log", True)
         self._show_log()
@@ -198,6 +236,7 @@ class LayoutMixin:
         else:
             self.log_nb.grid_remove()
             self.log_btn.set_kind("down")
+        self._place_clear()
         self._fill_sections()
 
     def _fill_sections(self):
@@ -284,6 +323,8 @@ class LayoutMixin:
 
     def reset_layout(self):
         self.layout = dict(DEFAULT_LAYOUT)
+        self.layout["left_w"] = int(DEFAULT_LAYOUT["left_w"] * getattr(self, "ui_scale", 1.0))
+        self.layout["right_w"] = int(DEFAULT_LAYOUT["right_w"] * getattr(self, "ui_scale", 1.0))
         self._layout_busy = True
         for var in (self.left_var, self.right_var, self.vel_var):
             var.set(True)

@@ -11,42 +11,25 @@ from gs_config import MARK_LABELS, nice_step, ui_font
 class Chart(tk.Canvas):
     """Light strip chart drawn straight on a Tk canvas (cheap on old laptops)."""
 
-    def __init__(self, master, title, **kw):
+    def __init__(self, master, title, short_title=None, **kw):
         super().__init__(master, highlightthickness=0, **kw)
         self.title = title
+        self.short_title = short_title or title
 
     def draw(self, xs, ys, x0, x1, pal, color, unit, marks=(), fonts=None, labels=True):
+        """Every margin is measured from the real font sizes, so nothing overlaps when
+        Windows scales text up (125%, 150%...)."""
         self.delete("all")
         w, h = self.winfo_width(), self.winfo_height()
-        if w < 50 or h < 40:
+        if w < 80 or h < 60:
             return
         f_small = fonts["small"]
-        L, R, B = 58, 12, 22
-        pw = w - L - R
+        f_axis = fonts.get("axis", f_small)
+        fs, fa = tkfont.Font(font=f_small), tkfont.Font(font=f_axis)
+        ls, la = fs.metrics("linespace"), fa.metrics("linespace")
         if x1 - x0 <= 0:
             x1 = x0 + 1
-        sx = pw / (x1 - x0)
-        X = lambda x: L + (x - x0) * sx
-        # event markers: labels go in their own strip above the plot, never on the data
-        shown = [(t, MARK_LABELS[n]) for t, n in marks if n in MARK_LABELS and x0 <= t <= x1]
-        placed, lane_end = [], []
-        if labels and shown:
-            fnt = tkfont.Font(font=f_small)
-            for t, label in shown:
-                xx = X(t)
-                tw = fnt.measure(label)
-                lx = min(xx + 3, L + pw - tw)            # keep inside the chart width
-                lane = next((i for i, e in enumerate(lane_end) if e < lx), len(lane_end))
-                if lane == len(lane_end):
-                    lane_end.append(0)
-                lane_end[lane] = lx + tw + 8
-                placed.append((xx, lx, lane, label))
-        T = 22 + 14 * len(lane_end)
-        ph = h - T - B
-        if ph < 20:
-            return
-        self.create_text(L, 4, text="{} ({})".format(self.title, unit), anchor="nw",
-                         fill=pal["muted"], font=f_small)
+        # data range and y ticks first: their label widths set the left margin
         pts = [(x, y) for x, y in zip(xs, ys) if x0 <= x <= x1 and y == y]
         if pts:
             lo = min(p[1] for p in pts)
@@ -58,32 +41,70 @@ class Chart(tk.Canvas):
             hi = lo + 1.0
         pad = (hi - lo) * 0.08
         lo, hi = lo - pad, hi + pad
-        sy = ph / (hi - lo)
-        Y = lambda y: T + ph - (y - lo) * sy
-        # grid
         st = nice_step(hi - lo, 4)
+        ticks = []
         v = math.ceil(lo / st) * st
         while v <= hi:
+            ticks.append((v, "{:g}".format(round(v, 6))))
+            v += st
+        tick_w = max([fs.measure(t) for _, t in ticks] + [fs.measure("0")])
+        L = 6 + la + 8 + tick_w + 8          # vertical title | tick labels | plot
+        R = max(12, fs.measure("{:g}s".format(round(x1, 3))) // 2 + 4)   # room for the last x label
+        B = ls + 10
+        pw = w - L - R
+        sx = pw / (x1 - x0)
+        X = lambda x: L + (x - x0) * sx
+        # event markers: labels in their own strip above the plot, never on the data
+        shown = [(t, MARK_LABELS[n]) for t, n in marks if n in MARK_LABELS and x0 <= t <= x1]
+        placed, lane_end = [], []
+        if labels and shown:
+            for t, label in shown:
+                xx = X(t)
+                tw = fs.measure(label)
+                lx = min(xx + 3, L + pw - tw)            # keep inside the chart width
+                lane = next((i for i, e in enumerate(lane_end) if e < lx), len(lane_end))
+                if lane == len(lane_end):
+                    lane_end.append(0)
+                lane_end[lane] = lx + tw + 8
+                placed.append((xx, lx, lane, label))
+        lane_h = ls + 2
+        T = max(ls // 2 + 4, 4 + lane_h * len(lane_end) + 2)
+        ph = h - T - B
+        if ph < 20:
+            return
+        sy = ph / (hi - lo)
+        Y = lambda y: T + ph - (y - lo) * sy
+        # vertical axis title on the left (shorter version when the graph is short)
+        title = "{} ({})".format(self.title, unit)
+        if fa.measure(title) > ph:
+            title = "{} ({})".format(self.short_title, unit)
+        if fa.measure(title) > ph:
+            title = "({})".format(unit)
+        self.create_text(6 + la / 2, T + ph / 2, text=title, angle=90, fill=pal["muted"], font=f_axis)
+        # grid and tick labels
+        for v, txt in ticks:
             yy = Y(v)
             self.create_line(L, yy, L + pw, yy, fill=pal["grid"], width=2 if abs(v) < 1e-9 else 1)
-            if yy > T + 6:                       # no tick label jammed against the top edge
-                self.create_text(L - 6, yy, text="{:g}".format(round(v, 6)), anchor="e",
-                                 fill=pal["muted"], font=f_small)
-            v += st
+            self.create_text(L - 6, yy, text=txt, anchor="e", fill=pal["muted"], font=f_small)
         stx = nice_step(x1 - x0, 6)
         v = math.ceil(x0 / stx) * stx
+        last_right = -1e9
         while v <= x1:
             xx = X(v)
             self.create_line(xx, T, xx, T + ph, fill=pal["grid"])
-            self.create_text(xx, T + ph + 4, text="{:g}s".format(round(v, 3)), anchor="n", fill=pal["muted"], font=f_small)
+            txt = "{:g}s".format(round(v, 3))
+            half = fs.measure(txt) / 2
+            if xx - half > last_right + 4:       # skip a label rather than overlap its neighbour
+                self.create_text(xx, T + ph + 4, text=txt, anchor="n", fill=pal["muted"], font=f_small)
+                last_right = xx + half
             v += stx
         self.create_rectangle(L, T, L + pw, T + ph, outline=pal["grid"])
         for t, label in shown:
             xx = X(t)
             self.create_line(xx, T, xx, T + ph, fill=pal["mark"], dash=(4, 3))
         for xx, lx, lane, label in placed:
-            ly = 20 + 14 * lane
-            self.create_line(xx, ly + 7, xx, T, fill=pal["mark"], dash=(2, 2))
+            ly = 4 + lane_h * lane
+            self.create_line(xx, ly + ls / 2, xx, T, fill=pal["mark"], dash=(2, 2))
             self.create_text(lx, ly, text=label, anchor="nw", fill=pal["mark"], font=f_small)
         if len(pts) >= 2:
             step = max(1, len(pts) // (pw * 2))
@@ -97,7 +118,6 @@ class Chart(tk.Canvas):
         if pts:
             x, y = pts[-1]
             self.create_oval(X(x) - 3, Y(y) - 3, X(x) + 3, Y(y) + 3, fill=color, outline="")
-
 
 
 class ToggleSwitch(tk.Canvas):

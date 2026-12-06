@@ -28,8 +28,11 @@ args = [
 for f in APP_FILES:
     args += ["--add-data", "{}{}builtin_code".format(f, os.pathsep)]
     args += ["--exclude-module", os.path.splitext(f)[0]]
-if os.path.isdir("profiles"):
-    args += ["--add-data", "profiles{}builtin_code/profiles".format(os.pathsep)]
+for folder in ("profiles", "assets"):
+    if os.path.isdir(folder):
+        args += ["--add-data", "{0}{1}builtin_code/{0}".format(folder, os.pathsep)]
+if os.path.isfile(os.path.join("assets", "logo.ico")):
+    args += ["--icon", os.path.join("assets", "logo.ico")]
 
 print("PyInstaller", " ".join(args))
 PyInstaller.__main__.run(args)

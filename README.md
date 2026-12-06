@@ -13,6 +13,10 @@ One Windows program for every rocket:
 
 What it shows: flight state, altitude AGL, max altitude, vertical velocity (estimated from altitude when the rocket does not send one), flight timer, battery, LoRa RSSI/SNR, packet rate, time since the last packet, live altitude and velocity graphs with event markers, an event log, the raw packets, and every field the rocket sends. Every session is saved to `logs\` as a CSV (written line by line, so a crash or a dead battery loses nothing) plus an event text file. **Open flight log...** plots a saved file: a V3 `flight_NNN.csv` from the SD card, a V2 `flight_log_N.txt`, or a session log from this program.
 
+**Screen layout:** the left (telemetry) and right (controls and log) panels close with the small arrow in their header and reopen from the strip left on the edge of the window. Drag the gaps between panels, or between the two graphs, to resize. The Velocity graph switch hides the second graph. **Settings** holds the profile, units, dark mode, sounds, panel switches, **Reset layout**, Update from repo and the logs folder. The layout is remembered.
+
+**Sounds** (Windows, can be turned off): rising chirp when V2 arms, falling chirp when it disarms, a short blip when a pad check passes, a low sad tone when a pad check fails or arming is refused, a warning when a V2 sensor flag fails, and an alarm when telemetry stops for 5 seconds mid-session, the link drops, or the rocket battery is low (under 3.5 V or 15%). Takeoff, apogee and landing get short tones. **Settings > Test sounds** plays them.
+
 It is built for an old laptop: plain Tkinter, no heavy plotting library, graphs redrawn about 3 times a second.
 
 ---
@@ -38,7 +42,7 @@ Windows SmartScreen may warn the first time because the .exe is not code-signed:
 
 ### Update from repo
 
-Press **Update...** (top right). The link starts as https://github.com/DavidShapsis/Rocketry-Ground-Station; change it if the code moves, and the new link is remembered.
+Press **Update** (top right), or **Settings > Update from repo**. The link starts as https://github.com/DavidShapsis/Rocketry-Ground-Station; change it if the code moves, and the new link is remembered.
 
 * **Check** shows the latest commit on GitHub.
 * **Fetch and install** downloads the repo, finds the folder with `ground_station.py`, checks every file compiles and that everything it imports is inside the .exe, asks you to confirm, installs it, and offers a restart.
@@ -153,5 +157,7 @@ The bridge also accepts `TX <address> <text>` from the uplink box, so a future r
 | `logs/` | Created on first connect: one CSV and one events file per session |
 | `settings.json` | Created on exit: last profile, port, units, theme, window |
 | `build_exe.py`, `build_exe.bat` | Build the .exe with PyInstaller |
+| `assets/` | App logo (window, taskbar and .exe icon) |
+| `tools/make_logo.py` | Draws the logo (needs Pillow; only to change it) |
 | `.github/workflows/build-exe.yml` | Builds the .exe on GitHub on every push |
 | `app_code\`, `app_code_previous\` | Created by Update: the downloaded code and the one before it |

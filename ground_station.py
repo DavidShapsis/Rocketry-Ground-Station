@@ -12,6 +12,7 @@ import json
 import math
 import os
 import queue
+import subprocess
 import sys
 import threading
 import time
@@ -24,7 +25,7 @@ from gs_core import FT_PER_M, FlightModel, SessionLogger, load_flight_log, load_
 from gs_links import BleV2Link, SerialLink, SimLink, UdpLink, list_serial_ports
 
 APP_NAME = "Rocket Ground Station"
-VERSION = "1.1"
+VERSION = "1.2"
 
 PALETTES = {
     "night": {
@@ -46,10 +47,77 @@ STATE_COLORS = {
     "DESCENT": "accent", "LANDED": "good", "SAFE": "good", "ARMED": "bad",
 }
 
-SOUND_EVENTS = {"TAKEOFF_DETECTED": (1200, 300), "APOGEE_DETECTED": (1600, 400),
-                "SERVO_DEPLOYED": (1400, 200), "LANDED": (900, 600)}
+# (frequency Hz, ms) steps, 0 Hz = pause. Kept short and only for things worth hearing.
+SOUNDS = {
+    "armed":    [(880, 90), (0, 40), (1320, 160)],                         # rising: armed
+    "disarmed": [(1320, 90), (0, 40), (880, 160)],                         # falling: safe
+    "ok":       [(1500, 70)],                                              # pad check passed
+    "fail":     [(523, 180), (0, 30), (392, 340)],                         # sad: check failed / refused
+    "warn":     [(1000, 150), (0, 90), (1000, 150)],                       # something needs a look
+    "alarm":    [(1800, 140), (0, 90), (1800, 140), (0, 90), (1800, 140)],  # critical: link / telemetry lost
+    "takeoff":  [(1200, 120)],
+    "apogee":   [(1500, 90), (0, 50), (1500, 90)],
+    "landed":   [(900, 110), (0, 40), (1200, 110), (0, 40), (1500, 180)],
+}
+EVENT_SOUNDS = {"TAKEOFF_DETECTED": "takeoff", "APOGEE_DETECTED": "apogee", "LANDED": "landed"}
+TELEMETRY_TIMEOUT_S = 5.0
+LOW_BATT_V, LOW_SOC_PCT = 3.5, 15
+
+
+class SoundPlayer:
+    """Plays one pattern at a time on a worker thread (winsound.Beep blocks).
+    The same sound is not repeated within 2 s, so nothing stacks up."""
+
+    def __init__(self):
+        self.q = queue.Queue(maxsize=4)
+        self.last = {}
+        self.ok = sys.platform == "win32"
+        if self.ok:
+            threading.Thread(target=self._run, daemon=True).start()
+
+    def play(self, name):
+        now = time.monotonic()
+        if not self.ok or name not in SOUNDS or now - self.last.get(name, -10) < 2.0:
+            return
+        self.last[name] = now
+        try:
+            self.q.put_nowait(name)
+        except queue.Full:
+            pass
+
+    def _run(self):
+        try:
+            import winsound
+        except ImportError:
+            self.ok = False
+            return
+        while True:
+            name = self.q.get()
+            for freq, ms in SOUNDS[name]:
+                try:
+                    if freq:
+                        winsound.Beep(freq, ms)
+                    else:
+                        time.sleep(ms / 1000.0)
+                except Exception:
+                    time.sleep(ms / 1000.0)
 
 WINDOWS = [("Last 30 s", 30), ("Last 2 min", 120), ("Last 10 min", 600), ("All", None)]
+
+FIELD_LABELS = {
+    "t_ms": "Rocket time (ms)", "state": "State", "event": "Event", "alt_m": "Altitude (m)",
+    "vel_mps": "Vertical velocity (m/s)", "vbat_v": "Battery (V)", "soc_pct": "Charge (%)",
+    "roll_deg": "Roll (deg)", "pitch_deg": "Pitch (deg)", "yaw_deg": "Yaw (deg)",
+    "rssi_dbm": "Signal RSSI (dBm)", "snr_db": "Signal SNR (dB)", "loop_ok": "Flight loop OK",
+    "baro_ok": "Barometer OK", "imu_ok": "IMU OK", "servo": "Servo", "drop_ft": "Apogee drop (ft)",
+    "timeout_s": "Backup timeout (s)", "t_s": "Rocket time (s)",
+}
+FIELD_ORDER = ["state", "event", "alt_m", "vel_mps", "vbat_v", "soc_pct", "rssi_dbm", "snr_db",
+               "roll_deg", "pitch_deg", "yaw_deg", "t_ms"]
+
+DEFAULT_LAYOUT = {"left": True, "right": True, "vel": True, "ctx": True,
+                  "left_w": 320, "right_w": 360, "vel_frac": 0.55}
+ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 
 
 def ui_font():
@@ -156,6 +224,134 @@ class Chart(tk.Canvas):
             self.create_oval(X(x) - 3, Y(y) - 3, X(x) + 3, Y(y) + 3, fill=color, outline="")
 
 
+class ToggleSwitch(tk.Canvas):
+    """iOS-style on/off switch bound to a BooleanVar."""
+
+    W, H = 40, 22
+
+    def __init__(self, master, variable, pal_ref, bg_role="panel", command=None):
+        super().__init__(master, width=self.W, height=self.H, highlightthickness=0, bd=0, cursor="hand2")
+        self.var = variable
+        self.pal_ref = pal_ref
+        self.bg_role = bg_role
+        self.command = command
+        self.bind("<Button-1>", self._click)
+        self._trace = variable.trace_add("write", lambda *a: self.redraw())
+        self.bind("<Destroy>", self._on_destroy)
+        self.redraw()
+
+    def _on_destroy(self, _e):
+        try:
+            self.var.trace_remove("write", self._trace)
+        except (tk.TclError, ValueError):
+            pass
+
+    def _click(self, _e=None):
+        self.var.set(not self.var.get())
+        if self.command:
+            self.command()
+
+    def redraw(self):
+        if not self.winfo_exists():
+            return
+        p = self.pal_ref()
+        self.delete("all")
+        self.configure(bg=p[self.bg_role])
+        on = bool(self.var.get())
+        h, w, r = self.H, self.W, self.H / 2 - 1
+        track = p["accent"] if on else p["grid"]
+        self.create_oval(1, 1, h - 1, h - 1, fill=track, outline=track)
+        self.create_oval(w - h + 1, 1, w - 1, h - 1, fill=track, outline=track)
+        self.create_rectangle(r + 1, 1, w - r - 1, h - 1, fill=track, outline=track)
+        kx = w - r - 1 if on else r + 1
+        self.create_oval(kx - r + 3, 4, kx + r - 3, h - 4, fill="#ffffff", outline="")
+
+
+class IconButton(tk.Canvas):
+    """Small drawn icon (no font or emoji needed): left, right, up, down, eye, eye_off, gear."""
+
+    def __init__(self, master, kind, pal_ref, command=None, size=22, bg_role="panel", tip=None):
+        super().__init__(master, width=size, height=size, highlightthickness=0, bd=0, cursor="hand2")
+        self.kind, self.pal_ref, self.command, self.size, self.bg_role = kind, pal_ref, command, size, bg_role
+        self._hover = False
+        self.bind("<Button-1>", lambda e: self.command and self.command())
+        self.bind("<Enter>", lambda e: self._set_hover(True))
+        self.bind("<Leave>", lambda e: self._set_hover(False))
+        self.redraw()
+
+    def _set_hover(self, h):
+        self._hover = h
+        self.redraw()
+
+    def set_kind(self, kind):
+        self.kind = kind
+        self.redraw()
+
+    def redraw(self):
+        if not self.winfo_exists():
+            return
+        p = self.pal_ref()
+        s = self.size
+        self.delete("all")
+        self.configure(bg=p[self.bg_role])
+        if self._hover:
+            self.create_oval(1, 1, s - 1, s - 1, fill=p["grid"], outline="")
+        c = p["fg"] if self._hover else p["muted"]
+        m, k = s / 2, s * 0.22
+        if self.kind == "left":
+            self.create_polygon(m + k * 0.6, m - k, m - k * 0.7, m, m + k * 0.6, m + k, fill=c, outline=c)
+        elif self.kind == "right":
+            self.create_polygon(m - k * 0.6, m - k, m + k * 0.7, m, m - k * 0.6, m + k, fill=c, outline=c)
+        elif self.kind == "down":
+            self.create_polygon(m - k, m - k * 0.6, m + k, m - k * 0.6, m, m + k * 0.7, fill=c, outline=c)
+        elif self.kind == "up":
+            self.create_polygon(m - k, m + k * 0.6, m + k, m + k * 0.6, m, m - k * 0.7, fill=c, outline=c)
+        elif self.kind in ("eye", "eye_off"):
+            pts = [2, m, m, m - s * 0.32, s - 2, m, m, m + s * 0.32]
+            self.create_polygon(*pts, smooth=True, outline=c, fill="", width=1.6)
+            r = s * 0.13
+            self.create_oval(m - r, m - r, m + r, m + r, fill=c, outline=c)
+            if self.kind == "eye_off":
+                self.create_line(4, s - 4, s - 4, 4, fill=c, width=2)
+        elif self.kind == "gear":
+            ro, ri = s * 0.42, s * 0.30
+            pts = []
+            for i in range(16):
+                a = math.pi * 2 * i / 16 + math.pi / 16
+                rr = ro if i % 2 == 0 else ri
+                for da in (-0.17, 0.17):
+                    pts += [m + rr * math.cos(a + da), m + rr * math.sin(a + da)]
+            self.create_polygon(*pts, fill=c, outline=c)
+            r = s * 0.12
+            self.create_oval(m - r, m - r, m + r, m + r, fill=p[self.bg_role], outline="")
+
+
+class Rail(tk.Canvas):
+    """Thin strip shown in place of a collapsed panel. Click it to open the panel again."""
+
+    def __init__(self, master, side, label, pal_ref, command):
+        super().__init__(master, width=26, highlightthickness=0, bd=0, cursor="hand2")
+        self.side, self.label, self.pal_ref, self.command = side, label, pal_ref, command
+        self.bind("<Button-1>", lambda e: command())
+        self.bind("<Configure>", lambda e: self.redraw())
+        self.bind("<Enter>", lambda e: self.redraw(True))
+        self.bind("<Leave>", lambda e: self.redraw(False))
+
+    def redraw(self, hover=False):
+        p = self.pal_ref()
+        self.delete("all")
+        self.configure(bg=p["panel2"] if hover else p["panel"])
+        c = p["fg"] if hover else p["muted"]
+        m, k = 13, 6
+        if self.side == "left":      # panel on the left: arrow points right to open it
+            self.create_polygon(m - 3, 14, m + 4, 20, m - 3, 26, fill=c, outline=c)
+        else:
+            self.create_polygon(m + 3, 14, m - 4, 20, m + 3, 26, fill=c, outline=c)
+        self.create_text(m, 40, text=self.label, angle=90 if self.side == "left" else 270,
+                         anchor="e" if self.side == "left" else "w", fill=c,
+                         font=(ui_font(), 9, "bold"))
+
+
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -181,8 +377,28 @@ class App(tk.Tk):
         self.fonts = {
             "small": (fam, 9), "norm": (fam, 10), "bold": (fam, 10, "bold"),
             "label": (fam, 9, "bold"), "big": (fam, 30, "bold"), "mid": (fam, 16, "bold"),
-            "state": (fam, 20, "bold"), "mono": (mono, 9),
+            "state": (fam, 20, "bold"), "mono": (mono, 9), "title": (fam, 12, "bold"),
         }
+        self.icons = self._load_icons()
+        if self.icons:
+            try:
+                self.iconphoto(True, *[self.icons[n] for n in (256, 48, 32, 16) if n in self.icons])
+            except tk.TclError:
+                pass
+        self.dark_var = tk.BooleanVar(value=self.theme == "night")
+        self.sound_var = tk.BooleanVar(value=self.settings.get("sound", True))
+        self.units_var = tk.StringVar(value=self.units)
+        self.layout = dict(DEFAULT_LAYOUT)
+        self.layout.update(self.settings.get("layout") or {})
+        self.left_var = tk.BooleanVar(value=self.layout["left"])
+        self.right_var = tk.BooleanVar(value=self.layout["right"])
+        self.vel_var = tk.BooleanVar(value=self.layout["vel"])
+        self.settings_win = None
+        self.sounds = SoundPlayer()
+        self._alerts = set()          # alerts already raised, so each one sounds once
+        self._live_on = False
+        self._follow = {}
+        self._view_text = None
         if self.settings.get("geometry"):
             self.geometry(self.settings["geometry"])
         else:
@@ -190,9 +406,13 @@ class App(tk.Tk):
             self.geometry("{}x{}+0+0".format(min(1366, sw - 20), min(760, sh - 90)))
             if sys.platform == "win32":
                 self.after(10, lambda: self.state("zoomed"))
-        self.minsize(1000, 620)
+        self.minsize(900, 580)
         self._build()
         self.apply_theme()
+        self.dark_var.trace_add("write", self.set_dark)
+        self.units_var.trace_add("write", self.set_units)
+        for var in (self.left_var, self.right_var, self.vel_var):
+            var.trace_add("write", self.apply_layout)
         self._select_profile(self.settings.get("profile", "v3_lora"))
         self.refresh_ports()
         for e in prof_errors:
@@ -203,6 +423,17 @@ class App(tk.Tk):
         self.after(250, self._tick)
 
     # ------------------------------------------------------------------ settings
+    def _load_icons(self):
+        icons = {}
+        for n in (16, 32, 48, 64, 256):
+            path = os.path.join(ASSETS, "logo_{}.png".format(n))
+            if os.path.isfile(path):
+                try:
+                    icons[n] = tk.PhotoImage(master=self, file=path)
+                except tk.TclError:
+                    pass
+        return icons
+
     def _load_settings(self):
         try:
             with open(self.settings_path, "r", encoding="utf-8") as f:
@@ -212,7 +443,11 @@ class App(tk.Tk):
 
     def _save_settings(self):
         s = self.settings
-        s.update(units=self.units, theme=self.theme, geometry=self.geometry(),
+        try:
+            self._capture_layout()
+        except tk.TclError:
+            pass
+        s.update(units=self.units, theme=self.theme, geometry=self.geometry(), layout=self.layout,
                  profile=self.profile["id"] if self.profile else None,
                  port=self.port_var.get().split(" - ")[0], sound=self.sound_var.get(),
                  update_pass=self.pass_var.get(), window=self.window_var.get())
@@ -242,6 +477,12 @@ class App(tk.Tk):
         st.configure("Bg.TFrame", background=p["bg"])
         st.configure("TLabel", background=p["panel"], foreground=p["fg"])
         st.configure("Muted.TLabel", background=p["panel"], foreground=p["muted"])
+        st.configure("Link.TLabel", background=p["panel"], foreground=p["accent"])
+        st.configure("TRadiobutton", background=p["panel"], foreground=p["fg"], indicatorcolor=p["entry"])
+        st.map("TRadiobutton", background=[("active", p["panel"])],
+               indicatorcolor=[("selected", p["accent"])])
+        st.configure("TSeparator", background=p["grid"])
+        st.configure("TScrollbar", background=p["panel2"], troughcolor=p["entry"], arrowcolor=p["muted"])
         st.configure("TButton", background=p["panel2"], foreground=p["fg"], padding=(8, 4))
         st.map("TButton", background=[("active", p["grid"]), ("disabled", p["panel"])],
                foreground=[("disabled", p["muted"])])
@@ -271,6 +512,13 @@ class App(tk.Tk):
                 w.configure(**{opt: p[key] for opt, key in roles.items()})
             except tk.TclError:
                 pass
+        for w in self._custom:
+            try:
+                if w.winfo_exists():
+                    w.redraw()
+            except tk.TclError:
+                pass
+        self._custom = [w for w in self._custom if w.winfo_exists()]
         for t in (self.events_txt, self.raw_txt):
             t.tag_configure("good", foreground=p["good"])
             t.tag_configure("warn", foreground=p["warn"])
@@ -280,54 +528,100 @@ class App(tk.Tk):
         self._chart_dirty = True
         self._update_readouts()
 
-    def toggle_theme(self):
-        self.theme = "day" if self.theme == "night" else "night"
+    def set_dark(self, *_):
+        self.theme = "night" if self.dark_var.get() else "day"
         self.pal = PALETTES[self.theme]
         self.apply_theme()
+
+    def set_units(self, *_):
+        self.units = self.units_var.get()
+        if self.file_view is not None and self._view_text:
+            self.view_lbl.configure(text=self._view_text())
+        self._update_readouts()
+        self._mark_dirty()
 
     # ------------------------------------------------------------------ layout
     def _build(self):
         f = self.fonts
-        top = ttk.Frame(self, padding=(8, 6))
+        pal = lambda: self.pal
+        self._custom = []
+
+        def custom(w):
+            self._custom.append(w)
+            return w
+
+        # ---------------- top bar
+        top = ttk.Frame(self, padding=(10, 6))
         top.pack(side="top", fill="x")
         # right-hand items are packed first so they never get squeezed off screen
-        ttk.Button(top, text="Update...", command=self.open_updater).pack(side="right", padx=(4, 0))
-        ttk.Button(top, text="Day / Night", command=self.toggle_theme).pack(side="right")
-        self.units_btn = ttk.Button(top, text="Units: " + self.units, command=self.toggle_units, width=9)
-        self.units_btn.pack(side="right", padx=4)
-        self.sound_var = tk.BooleanVar(value=self.settings.get("sound", True))
-        ttk.Checkbutton(top, text="Sound", variable=self.sound_var).pack(side="right", padx=4)
-        ttk.Label(top, text="Profile").pack(side="left")
-        self.profile_var = tk.StringVar()
-        self.profile_cb = ttk.Combobox(top, textvariable=self.profile_var, state="readonly", width=38,
-                                       values=[p["name"] for p in self.profiles])
-        self.profile_cb.pack(side="left", padx=(4, 10))
-        self.profile_cb.bind("<<ComboboxSelected>>", lambda e: self._select_profile_name(self.profile_var.get()))
+        ttk.Button(top, text="Settings", command=self.open_settings).pack(side="right", padx=(6, 0))
+        ttk.Button(top, text="Update", command=self.open_updater).pack(side="right", padx=(6, 0))
+        dark_lbl = ttk.Label(top, text="Dark")
+        dark_lbl.pack(side="right", padx=(4, 8))
+        custom(ToggleSwitch(top, self.dark_var, pal)).pack(side="right")
+        dark_lbl.bind("<Button-1>", lambda e: self.dark_var.set(not self.dark_var.get()))
+        snd_lbl = ttk.Label(top, text="Sound")
+        snd_lbl.pack(side="right", padx=(4, 14))
+        custom(ToggleSwitch(top, self.sound_var, pal)).pack(side="right")
+        snd_lbl.bind("<Button-1>", lambda e: self.sound_var.set(not self.sound_var.get()))
+
+        if self.icons.get(32):
+            self.style(tk.Label(top, image=self.icons[32], bd=0), bg="panel").pack(side="left", padx=(0, 8))
+        ttk.Label(top, text=APP_NAME, font=f["title"]).pack(side="left")
+        self.profile_lbl = ttk.Label(top, text="", style="Link.TLabel", cursor="hand2")
+        self.profile_lbl.pack(side="left", padx=(12, 16))
+        self.profile_lbl.bind("<Button-1>", lambda e: self.open_settings())
         self.port_lbl = ttk.Label(top, text="Port")
         self.port_lbl.pack(side="left")
         self.port_var = tk.StringVar()
-        self.port_cb = ttk.Combobox(top, textvariable=self.port_var, width=24)
+        self.port_cb = ttk.Combobox(top, textvariable=self.port_var, width=16)
         self.port_cb.pack(side="left", padx=(4, 2))
-        self.port_btn = ttk.Button(top, text="Refresh", command=self.refresh_ports, width=8)
+        self.port_btn = ttk.Button(top, text="Refresh", command=self.refresh_ports)
         self.port_btn.pack(side="left", padx=(0, 10))
         self.connect_btn = ttk.Button(top, text="Connect", style="Accent.TButton", command=self.toggle_connect,
                                       width=12)
         self.connect_btn.pack(side="left")
 
-        body = ttk.Frame(self, style="Bg.TFrame")
+        # ---------------- status bar
+        status = ttk.Frame(self, padding=(8, 2))
+        status.pack(side="bottom", fill="x")
+        self.link_dot = self.style(tk.Label(status, text="●", font=f["bold"]), bg="panel", fg="muted")
+        self.link_dot.pack(side="left", padx=(0, 4))
+        self.link_lbl = ttk.Label(status, text="Not connected", font=f["bold"])
+        self.link_lbl.pack(side="left", padx=(0, 20))
+        self.status_lbl = ttk.Label(status, text="Not logging", style="Muted.TLabel")
+        self.status_lbl.pack(side="left")
+        launcher = sys.modules.get("rgs_launcher")
+        self.code_lbl = ttk.Label(status, text=launcher.describe_current() if launcher else "Code: source files",
+                                  style="Muted.TLabel")
+        self.code_lbl.pack(side="right")
+        self.progress_lbl = ttk.Label(status, text="", style="Muted.TLabel")
+        self.progress_lbl.pack(side="right", padx=(0, 20))
+
+        # ---------------- body: [rail] [left | center | right] [rail]
+        body = ttk.Frame(self, style="Bg.TFrame", padding=(8, 4, 8, 8))
         body.pack(side="top", fill="both", expand=True)
         body.columnconfigure(1, weight=1)
         body.rowconfigure(0, weight=1)
+        self.rail_left = custom(Rail(body, "left", "TELEMETRY", pal, lambda: self.left_var.set(True)))
+        self.rail_left.grid(row=0, column=0, sticky="ns", padx=(0, 6))
+        self.rail_right = custom(Rail(body, "right", "CONTROLS AND LOG", pal, lambda: self.right_var.set(True)))
+        self.rail_right.grid(row=0, column=2, sticky="ns", padx=(6, 0))
+        self.hpane = self.style(tk.PanedWindow(body, orient="horizontal", sashwidth=8, bd=0, sashrelief="flat",
+                                               opaqueresize=True, showhandle=False), bg="bg")
+        self.hpane.grid(row=0, column=1, sticky="nsew")
 
-        # ---- left: readouts + context controls
-        left = ttk.Frame(body, padding=10, width=320)
-        left.grid(row=0, column=0, sticky="nsw", padx=(8, 4), pady=8)
-        left.grid_propagate(False)
+        # ---- left: readouts
+        left = self.left = ttk.Frame(self.hpane, padding=(12, 8, 12, 12))
         left.columnconfigure(0, weight=1)
+        hdr = ttk.Frame(left)
+        hdr.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        ttk.Label(hdr, text="TELEMETRY", style="Muted.TLabel", font=f["label"]).pack(side="left")
+        custom(IconButton(hdr, "left", pal, lambda: self.left_var.set(False))).pack(side="right")
         self.state_lbl = self.style(tk.Label(left, text="NO DATA", font=f["state"], pady=6),
                                     bg="panel2", fg="muted")
-        self.state_lbl.grid(row=0, column=0, sticky="ew")
-        r = 1
+        self.state_lbl.grid(row=1, column=0, sticky="ew")
+        r = 2
         self.alt_lbl, self.alt_sub = self._big_readout(left, r, "ALTITUDE AGL"); r += 1
         self.vel_lbl, self.vel_sub = self._big_readout(left, r, "VERTICAL VELOCITY"); r += 1
         grid = ttk.Frame(left)
@@ -343,74 +637,155 @@ class App(tk.Tk):
         btns.grid(row=r, column=0, sticky="ew", pady=(4, 0)); r += 1
         ttk.Button(btns, text="Reset max", command=self.reset_max).pack(side="left")
         ttk.Button(btns, text="Clear graph", command=self.clear_graph).pack(side="left", padx=4)
-        self.notes_lbl = ttk.Label(left, text="", style="Muted.TLabel", wraplength=295, justify="left")
+        self.notes_lbl = ttk.Label(left, text="", style="Muted.TLabel", justify="left")
         self.notes_lbl.grid(row=r, column=0, sticky="new", pady=(10, 0)); r += 1
-
+        left.bind("<Configure>", lambda e: self.notes_lbl.configure(wraplength=max(120, e.width - 30)))
 
         # ---- center: charts
-        center = ttk.Frame(body, padding=(6, 6))
-        center.grid(row=0, column=1, sticky="nsew", padx=4, pady=8)
+        center = self.center = ttk.Frame(self.hpane, padding=(8, 6))
         center.columnconfigure(0, weight=1)
         center.rowconfigure(1, weight=1)
-        center.rowconfigure(2, weight=1)
         bar = ttk.Frame(center)
         bar.grid(row=0, column=0, sticky="ew")
         self.window_var = tk.StringVar(value=self.settings.get("window", "Last 2 min"))
         ttk.Combobox(bar, textvariable=self.window_var, state="readonly", width=12,
                      values=[w[0] for w in WINDOWS]).pack(side="left")
         ttk.Button(bar, text="Open flight log...", command=self.open_flight_log).pack(side="left", padx=6)
+        vlbl = ttk.Label(bar, text="Velocity graph")
+        vlbl.pack(side="right", padx=(4, 0))
+        vlbl.bind("<Button-1>", lambda e: self.vel_var.set(not self.vel_var.get()))
+        custom(ToggleSwitch(bar, self.vel_var, pal)).pack(side="right")
         self.live_view_btn = ttk.Button(bar, text="Back to live", command=self.close_file_view)
         self.view_lbl = ttk.Label(bar, text="", style="Muted.TLabel")
         self.view_lbl.pack(side="left", padx=4)
-        self.alt_chart = self.style(Chart(center, "Altitude"), bg="panel")
-        self.alt_chart.grid(row=1, column=0, sticky="nsew", pady=(6, 3))
-        self.vel_chart = self.style(Chart(center, "Vertical velocity"), bg="panel")
-        self.vel_chart.grid(row=2, column=0, sticky="nsew", pady=(3, 0))
+        self.vpane = self.style(tk.PanedWindow(center, orient="vertical", sashwidth=8, bd=0, sashrelief="flat",
+                                               opaqueresize=True), bg="panel")
+        self.vpane.grid(row=1, column=0, sticky="nsew", pady=(6, 0))
+        self.alt_chart = self.style(Chart(self.vpane, "Altitude"), bg="panel")
+        self.vel_chart = self.style(Chart(self.vpane, "Vertical velocity"), bg="panel")
         for c in (self.alt_chart, self.vel_chart):
             c.bind("<Configure>", lambda e: self._mark_dirty())
 
-        # ---- right: context controls on top, events / raw / fields below
-        rcol = ttk.Frame(body, style="Bg.TFrame", width=340)
-        rcol.grid(row=0, column=2, sticky="nse", padx=(4, 8), pady=8)
-        rcol.grid_propagate(False)
-        rcol.columnconfigure(0, weight=1)
-        rcol.rowconfigure(1, weight=1)
-        self.ctx = ttk.Frame(rcol, style="Bg.TFrame")
-        self.ctx.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        # ---- right: controls on top, events / raw / fields below
+        right = self.right = ttk.Frame(self.hpane, style="Bg.TFrame")
+        right.columnconfigure(0, weight=1)
+        right.rowconfigure(2, weight=1)
+        rh = ttk.Frame(right, padding=(6, 6))
+        rh.grid(row=0, column=0, sticky="ew")
+        custom(IconButton(rh, "right", pal, lambda: self.right_var.set(False))).pack(side="left")
+        ttk.Label(rh, text="CONTROLS AND LOG", style="Muted.TLabel", font=f["label"]).pack(side="left", padx=6)
+        self.ctx_btn = custom(IconButton(rh, "up", pal, self.toggle_ctx))
+        self.ctx_btn.pack(side="right")
+        self.ctx = ttk.Frame(right, style="Bg.TFrame")
+        self.ctx.grid(row=1, column=0, sticky="ew", pady=(6, 6))
         self._build_v2_panel()
         self._build_bridge_panel()
         self._build_sim_panel()
-        right = ttk.Notebook(rcol)
-        right.grid(row=1, column=0, sticky="nsew")
-        ev = ttk.Frame(right)
-        raw = ttk.Frame(right)
-        fl = ttk.Frame(right)
-        right.add(ev, text="Events")
-        right.add(raw, text="Raw")
-        right.add(fl, text="All fields")
+        nb = ttk.Notebook(right)
+        nb.grid(row=2, column=0, sticky="nsew")
+        ev, raw, fl = ttk.Frame(nb), ttk.Frame(nb), ttk.Frame(nb)
+        nb.add(ev, text="Events")
+        nb.add(raw, text="Raw")
+        nb.add(fl, text="All fields")
         self.events_txt = self._text(ev)
         self.raw_txt = self._text(raw)
-        self.fields_tv = ttk.Treeview(fl, columns=("v",), show="tree headings", height=20)
-        self.fields_tv.heading("#0", text="Field")
-        self.fields_tv.heading("v", text="Value")
-        self.fields_tv.column("#0", width=140)
-        self.fields_tv.column("v", width=170)
-        self.fields_tv.pack(fill="both", expand=True)
+        tvf = ttk.Frame(fl)
+        tvf.pack(fill="both", expand=True)
+        self.fields_tv = ttk.Treeview(tvf, columns=("field", "value"), show="headings", height=20)
+        self.fields_tv.heading("field", text="Field", anchor="w")
+        self.fields_tv.heading("value", text="Value", anchor="w")
+        self.fields_tv.column("field", width=150, minwidth=80, stretch=True, anchor="w")
+        self.fields_tv.column("value", width=150, minwidth=60, stretch=True, anchor="w")
+        tsb = ttk.Scrollbar(tvf, command=self.fields_tv.yview)
+        self.fields_tv.configure(yscrollcommand=tsb.set)
+        tsb.pack(side="right", fill="y")
+        self.fields_tv.pack(side="left", fill="both", expand=True)
+        self.fields_tv.bind("<Configure>", self._fit_fields)
 
-        status = ttk.Frame(self, padding=(8, 2))
-        status.pack(side="bottom", fill="x", before=body)
-        self.link_dot = self.style(tk.Label(status, text="\u25cf", font=f["bold"]), bg="panel", fg="muted")
-        self.link_dot.pack(side="left", padx=(0, 4))
-        self.link_lbl = ttk.Label(status, text="Not connected", font=f["bold"])
-        self.link_lbl.pack(side="left", padx=(0, 20))
-        self.status_lbl = ttk.Label(status, text="Not logging", style="Muted.TLabel")
-        self.status_lbl.pack(side="left")
-        launcher = sys.modules.get("rgs_launcher")
-        self.code_lbl = ttk.Label(status, text=launcher.describe_current() if launcher else "Code: source files",
-                                  style="Muted.TLabel")
-        self.code_lbl.pack(side="right")
-        self.progress_lbl = ttk.Label(status, text="", style="Muted.TLabel")
-        self.progress_lbl.pack(side="right", padx=(0, 20))
+        self.apply_layout()
+
+    def _fit_fields(self, e):
+        w = max(140, e.width - 4)
+        self.fields_tv.column("field", width=int(w * 0.52))
+        self.fields_tv.column("value", width=w - int(w * 0.52))
+
+    def toggle_ctx(self):
+        self.layout["ctx"] = not self.layout.get("ctx", True)
+        self._show_ctx()
+
+    def _show_ctx(self):
+        if self.layout.get("ctx", True):
+            self.ctx.grid()
+            self.ctx_btn.set_kind("up")
+        else:
+            self.ctx.grid_remove()
+            self.ctx_btn.set_kind("down")
+
+    def _capture_layout(self):
+        panes = [str(p) for p in self.hpane.panes()]
+        if str(self.left) in panes and self.left.winfo_width() > 60:
+            self.layout["left_w"] = self.left.winfo_width()
+        if str(self.right) in panes and self.right.winfo_width() > 60:
+            self.layout["right_w"] = self.right.winfo_width()
+        if str(self.vel_chart) in [str(p) for p in self.vpane.panes()]:
+            h = self.vpane.winfo_height()
+            if h > 100:
+                try:
+                    self.layout["vel_frac"] = min(0.85, max(0.15, self.vpane.sash_coord(0)[1] / h))
+                except tk.TclError:
+                    pass
+
+    def apply_layout(self, *_):
+        if getattr(self, "_layout_busy", False):
+            return
+        self._layout_busy = True
+        try:
+            if self.hpane.panes():
+                self._capture_layout()
+            L = self.layout
+            L["left"], L["right"], L["vel"] = self.left_var.get(), self.right_var.get(), self.vel_var.get()
+            for p in self.hpane.panes():
+                self.hpane.forget(p)
+            if L["left"]:
+                self.hpane.add(self.left, minsize=250, width=L["left_w"], stretch="never")
+                self.rail_left.grid_remove()
+            else:
+                self.rail_left.grid()
+            self.hpane.add(self.center, minsize=360, stretch="always")
+            if L["right"]:
+                self.hpane.add(self.right, minsize=290, width=L["right_w"], stretch="never")
+                self.rail_right.grid_remove()
+            else:
+                self.rail_right.grid()
+            for p in self.vpane.panes():
+                self.vpane.forget(p)
+            self.vpane.add(self.alt_chart, minsize=120, stretch="always")
+            if L["vel"]:
+                self.vpane.add(self.vel_chart, minsize=100, stretch="always")
+                self.after(50, self._place_vel_sash)
+            self._show_ctx()
+            self._mark_dirty()
+        finally:
+            self._layout_busy = False
+
+    def _place_vel_sash(self):
+        h = self.vpane.winfo_height()
+        if h > 100 and len(self.vpane.panes()) == 2:
+            try:
+                self.vpane.sash_place(0, 0, int(h * self.layout.get("vel_frac", 0.5)))
+            except tk.TclError:
+                pass
+
+    def reset_layout(self):
+        self.layout = dict(DEFAULT_LAYOUT)
+        self._layout_busy = True
+        for var in (self.left_var, self.right_var, self.vel_var):
+            var.set(True)
+        self._layout_busy = False
+        for p in self.hpane.panes():
+            self.hpane.forget(p)
+        self.apply_layout()
+        self.log_event("Layout reset")
 
     def _big_readout(self, parent, row, title):
         fr = ttk.Frame(parent)
@@ -425,14 +800,30 @@ class App(tk.Tk):
     def _text(self, parent):
         fr = ttk.Frame(parent)
         fr.pack(fill="both", expand=True)
-        t = self.style(tk.Text(fr, wrap="word", font=self.fonts["mono"], height=10, width=44, relief="flat",
+        t = self.style(tk.Text(fr, wrap="word", font=self.fonts["mono"], height=10, width=30, relief="flat",
                                padx=6, pady=4, state="disabled"),
                        bg="entry", fg="fg", insertbackground="fg")
-        sb = ttk.Scrollbar(fr, command=t.yview)
+        sb = ttk.Scrollbar(fr, command=lambda *a: (t.yview(*a), self._check_follow(t)))
         t.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")
         t.pack(side="left", fill="both", expand=True)
+        self._follow[str(t)] = True
+        for ev in ("<MouseWheel>", "<Button-4>", "<Button-5>", "<KeyRelease>"):
+            t.bind(ev, lambda e, t=t: t.after_idle(self._check_follow, t), add="+")
         return t
+
+    def _check_follow(self, t):
+        """Keep scrolling to new lines unless you scrolled up to read something."""
+        self._follow[str(t)] = t.yview()[1] >= 0.999
+
+    def _append(self, t, parts):
+        t.configure(state="normal")
+        for text, tag in parts:
+            t.insert("end", text, tag)
+        t.configure(state="disabled")
+        if self._follow.get(str(t), True):
+            t.see("end")
+            t.after_idle(lambda: t.yview_moveto(1.0))   # line heights settle after wrapping
 
     def _build_v2_panel(self):
         p = self.v2_panel = ttk.LabelFrame(self.ctx, text="V2 rocket controls", padding=6)
@@ -465,15 +856,23 @@ class App(tk.Tk):
         self.v2_info_lbl.grid(row=6, column=0, columnspan=6, sticky="w", padx=2, pady=(2, 2))
         ttk.Label(p, text="Update passcode").grid(row=7, column=0, columnspan=3, sticky="w", padx=2)
         self.pass_var = tk.StringVar(value=self.settings.get("update_pass", "changeme123"))
-        ttk.Entry(p, textvariable=self.pass_var, show="*", width=10).grid(row=7, column=3, columnspan=3,
-                                                                          sticky="ew", padx=2)
+        pe = ttk.Entry(p, textvariable=self.pass_var, show="*", width=10)
+        pe.grid(row=7, column=3, columnspan=2, sticky="ew", padx=2)
+
+        def toggle_pass():
+            hidden = pe.cget("show") == "*"
+            pe.configure(show="" if hidden else "*")
+            eye.set_kind("eye_off" if hidden else "eye")
+        eye = IconButton(p, "eye", lambda: self.pal, toggle_pass)
+        self._custom.append(eye)
+        eye.grid(row=7, column=5, sticky="w", padx=2)
         b("Update files...", self.v2_update, 8, 0, 3)
         b("Rollback", lambda: self.v2("rollback"), 8, 3, 3)
 
     def _build_bridge_panel(self):
         p = self.bridge_panel = ttk.LabelFrame(self.ctx, text="LoRa bridge", padding=6)
         p.columnconfigure(1, weight=1)
-        self.bridge_lbl = ttk.Label(p, text="Bridge: no heartbeat yet", style="Muted.TLabel", wraplength=280)
+        self.bridge_lbl = ttk.Label(p, text="Bridge: no heartbeat yet", style="Muted.TLabel")
         self.bridge_lbl.grid(row=0, column=0, columnspan=3, sticky="w")
         ttk.Label(p, text="Uplink to addr").grid(row=1, column=0, sticky="w", pady=(6, 0))
         self.tx_addr = tk.StringVar(value="1")
@@ -484,14 +883,133 @@ class App(tk.Tk):
         ent.grid(row=2, column=0, columnspan=2, sticky="ew", pady=2)
         ent.bind("<Return>", lambda e: self.send_uplink())
         ttk.Button(p, text="Send", command=self.send_uplink).grid(row=2, column=2, padx=2)
-        ttk.Label(p, text="V3 firmware does not listen for uplink yet; this is for later rockets.",
-                  style="Muted.TLabel", wraplength=300).grid(row=3, column=0, columnspan=3, sticky="w")
+        note = ttk.Label(p, text="V3 firmware does not listen for uplink yet; this is for later rockets.",
+                         style="Muted.TLabel")
+        note.grid(row=3, column=0, columnspan=3, sticky="w")
+        p.bind("<Configure>", lambda e: (note.configure(wraplength=max(120, e.width - 20)),
+                                         self.bridge_lbl.configure(wraplength=max(120, e.width - 20))))
 
     def _build_sim_panel(self):
         p = self.sim_panel = ttk.LabelFrame(self.ctx, text="Simulator", padding=6)
         ttk.Button(p, text="Launch", style="Danger.TButton", command=self.sim_launch).pack(side="left", fill="x",
                                                                                           expand=True, padx=2)
         ttk.Button(p, text="Restart", command=self.sim_restart).pack(side="left", fill="x", expand=True, padx=2)
+
+    # ------------------------------------------------------------------ settings window
+    def open_settings(self):
+        if self.settings_win is not None and self.settings_win.winfo_exists():
+            self.settings_win.deiconify()
+            self.settings_win.lift()
+            self.settings_win.focus_force()
+            return
+        f = self.fonts
+        pal = lambda: self.pal
+        win = self.settings_win = tk.Toplevel(self)
+        win.title("Settings")
+        win.transient(self)
+        win.geometry("560x680")
+        win.minsize(480, 520)
+        self.style(win, bg="panel")
+        win.configure(bg=self.pal["panel"])
+        frm = ttk.Frame(win, padding=(18, 14))
+        frm.pack(fill="both", expand=True)
+        frm.columnconfigure(1, weight=1)
+
+        def section(row, title):
+            ttk.Separator(frm).grid(row=row, column=0, columnspan=3, sticky="ew", pady=(12, 8))
+            ttk.Label(frm, text=title.upper(), style="Muted.TLabel", font=f["label"]).grid(
+                row=row + 1, column=0, columnspan=3, sticky="w", pady=(0, 4))
+
+        def toggle_row(row, text, var):
+            ttk.Label(frm, text=text).grid(row=row, column=0, columnspan=2, sticky="w", pady=3)
+            t = ToggleSwitch(frm, var, pal)
+            self._custom.append(t)
+            t.grid(row=row, column=2, sticky="e", pady=3)
+
+        head = ttk.Frame(frm)
+        head.grid(row=0, column=0, columnspan=3, sticky="ew")
+        if self.icons.get(64):
+            self.style(tk.Label(head, image=self.icons[64], bd=0), bg="panel").pack(side="left", padx=(0, 12))
+        tx = ttk.Frame(head)
+        tx.pack(side="left", fill="x")
+        ttk.Label(tx, text=APP_NAME, font=f["title"]).pack(anchor="w")
+        ttk.Label(tx, text="Version " + VERSION, style="Muted.TLabel").pack(anchor="w")
+        launcher = sys.modules.get("rgs_launcher")
+        ttk.Label(tx, text=launcher.describe_current() if launcher else "Code: source files",
+                  style="Muted.TLabel").pack(anchor="w")
+
+        section(1, "Rocket")
+        ttk.Label(frm, text="Profile").grid(row=3, column=0, sticky="w", pady=3)
+        self.set_profile_cb = ttk.Combobox(frm, state="readonly", values=[p["name"] for p in self.profiles])
+        self.set_profile_cb.grid(row=3, column=1, columnspan=2, sticky="ew", pady=3)
+        self.set_profile_cb.set(self.profile["name"] if self.profile else "")
+        self.set_profile_cb.bind("<<ComboboxSelected>>",
+                                 lambda e: self._select_profile_name(self.set_profile_cb.get()))
+        self.set_notes = ttk.Label(frm, text="", style="Muted.TLabel", justify="left", wraplength=480)
+        self.set_notes.grid(row=4, column=0, columnspan=3, sticky="w", pady=(2, 0))
+        self._refresh_settings_profile()
+
+        section(5, "Display")
+        ttk.Label(frm, text="Units").grid(row=7, column=0, sticky="w", pady=3)
+        ub = ttk.Frame(frm)
+        ub.grid(row=7, column=2, sticky="e")
+        ttk.Radiobutton(ub, text="Metres", value="m", variable=self.units_var).pack(side="left", padx=(0, 8))
+        ttk.Radiobutton(ub, text="Feet", value="ft", variable=self.units_var).pack(side="left")
+        toggle_row(8, "Dark mode", self.dark_var)
+        toggle_row(9, "Sounds (arming, pad check, alarms)", self.sound_var)
+        tsb = ttk.Frame(frm)
+        tsb.grid(row=9, column=1, sticky="e", padx=(0, 10))
+        ttk.Button(tsb, text="Test sounds", command=self.test_sounds).pack()
+        ttk.Label(frm, text="Graph time window").grid(row=10, column=0, columnspan=2, sticky="w", pady=3)
+        ttk.Combobox(frm, textvariable=self.window_var, state="readonly", width=12,
+                     values=[w[0] for w in WINDOWS]).grid(row=10, column=2, sticky="e", pady=3)
+
+        section(11, "Layout")
+        toggle_row(13, "Telemetry panel (left)", self.left_var)
+        toggle_row(14, "Controls and log panel (right)", self.right_var)
+        toggle_row(15, "Velocity graph", self.vel_var)
+        ttk.Label(frm, text="Drag the gaps between panels to resize them.", style="Muted.TLabel").grid(
+            row=16, column=0, columnspan=2, sticky="w", pady=3)
+        ttk.Button(frm, text="Reset layout", command=self.reset_layout).grid(row=16, column=2, sticky="e", pady=3)
+
+        section(17, "Updates and files")
+        ub2 = ttk.Frame(frm)
+        ub2.grid(row=19, column=0, columnspan=3, sticky="ew")
+        ttk.Button(ub2, text="Update from repo...", style="Accent.TButton",
+                   command=self.open_updater).pack(side="left")
+        ttk.Button(ub2, text="Open logs folder", command=self.open_logs_folder).pack(side="left", padx=6)
+
+        ttk.Button(frm, text="Close", command=win.destroy).grid(row=20, column=2, sticky="e", pady=(18, 0))
+
+    def test_sounds(self):
+        if sys.platform != "win32":
+            messagebox.showinfo(APP_NAME, "Sounds play on Windows only.")
+            return
+        for i, name in enumerate(("armed", "disarmed", "fail", "alarm")):
+            self.after(i * 1200, lambda n=name: self.sounds.play(n))
+
+    def _refresh_settings_profile(self):
+        if self.settings_win is None or not self.settings_win.winfo_exists():
+            return
+        self.set_profile_cb.set(self.profile["name"] if self.profile else "")
+        self.set_profile_cb.configure(state="disabled" if self.link is not None else "readonly")
+        note = self.profile.get("notes", "") if self.profile else ""
+        if self.link is not None:
+            note = "Disconnect to change the profile.\n\n" + note
+        self.set_notes.configure(text=note)
+
+    def open_logs_folder(self):
+        path = os.path.join(gs_core.app_dir(), "logs")
+        os.makedirs(path, exist_ok=True)
+        try:
+            if sys.platform == "win32":
+                os.startfile(path)
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", path])
+            else:
+                subprocess.Popen(["xdg-open", path])
+        except Exception as e:
+            messagebox.showinfo(APP_NAME, "Logs are in:\n{}\n\n({})".format(path, e))
 
     # ------------------------------------------------------------------ profiles / ports
     def _select_profile_name(self, name):
@@ -505,7 +1023,9 @@ class App(tk.Tk):
         if self.link is not None and self.profile is not None and prof["id"] != self.profile["id"]:
             self.disconnect()
         self.profile = prof
-        self.profile_var.set(prof["name"])
+        name = prof["name"]
+        self.profile_lbl.configure(text=(name if len(name) <= 32 else name[:30].rstrip() + "..."))
+        self._refresh_settings_profile()
         for w in (self.v2_panel, self.bridge_panel, self.sim_panel):
             w.pack_forget()
         link = prof["link"]
@@ -573,6 +1093,8 @@ class App(tk.Tk):
             self.link = None
             return
         self.model.reset()
+        self._alerts.clear()
+        self._live_on = False
         self.file_view = None
         self._hide_file_view_ui()
         try:
@@ -585,7 +1107,7 @@ class App(tk.Tk):
         self.log_event("Connecting: " + prof["name"])
         self.link.start()
         self.connect_btn.configure(text="Disconnect", style="TButton")
-        self.profile_cb.configure(state="disabled")
+        self._refresh_settings_profile()
         self._mark_dirty()
 
     def disconnect(self):
@@ -597,7 +1119,7 @@ class App(tk.Tk):
             self.logger.close()
             self.logger = None
         self.connect_btn.configure(text="Connect", style="Accent.TButton")
-        self.profile_cb.configure(state="readonly")
+        self._refresh_settings_profile()
         self._set_link("Not connected", "idle")
         self.live_btn.configure(text="Live: off")
 
@@ -673,12 +1195,6 @@ class App(tk.Tk):
             self.disconnect()
             self.after(300, self.connect)
 
-    def toggle_units(self):
-        self.units = "ft" if self.units == "m" else "m"
-        self.units_btn.configure(text="Units: " + self.units)
-        self._update_readouts()
-        self._mark_dirty()
-
     def reset_max(self):
         self.model.reset_max()
         self._update_readouts()
@@ -702,9 +1218,10 @@ class App(tk.Tk):
         self.file_view = data
         peak = max(data["alt"])
         t_peak = data["t"][data["alt"].index(peak)]
-        k = FT_PER_M if self.units == "ft" else 1.0
-        self.view_lbl.configure(text="{}: max {:.1f} {} @ {:.1f} s".format(
-            os.path.basename(path), peak * k, self.units, t_peak))
+        name = os.path.basename(path)
+        self._view_text = lambda: "{}: max {:.1f} {} @ {:.1f} s".format(
+            name, peak * (FT_PER_M if self.units == "ft" else 1.0), self.units, t_peak)
+        self.view_lbl.configure(text=self._view_text())
         self.live_view_btn.pack(side="left", padx=4, before=self.view_lbl)
         self.log_event("Opened flight log {} ({} rows)".format(os.path.basename(path), len(data["t"])))
         self._mark_dirty()
@@ -763,6 +1280,12 @@ class App(tk.Tk):
             self.log_event(msg[1], msg[2] if len(msg) > 2 else "info")
         elif kind == "link":
             self._set_link(msg[1], msg[2])
+            if msg[2] == "bad" and self.model.packets > 0:
+                self._alert("link", "LINK LOST: " + msg[1], "alarm")
+            elif msg[2] == "good":
+                self._clear_alert("link")
+        elif kind == "sound":
+            self.sound(msg[1])
         elif kind == "raw":
             self.add_raw(msg[1], "muted")
         elif kind == "bridge":
@@ -779,12 +1302,15 @@ class App(tk.Tk):
             self.v2_info_lbl.configure(text="Servo: {}  |  Loop {}  Baro {}  IMU {}".format(
                 servo, ok(rep["loop_ok"]), ok(rep["baro_ok"]), ok(rep["imu_ok"])))
         elif kind == "live":
+            self._live_on = bool(msg[1])
             self.live_btn.configure(text="Live: on" if msg[1] else "Live: off")
         elif kind == "progress":
             self.progress_lbl.configure(text=msg[1])
 
     def _ingest(self, data, meta, raw):
+        prev_state = (self.model.state or "")
         notes = self.model.ingest(data, meta)
+        self._check_alerts(prev_state, data)
         if self.logger is not None:
             try:
                 self.logger.packet(self.model.now(), data, meta, raw)
@@ -793,54 +1319,48 @@ class App(tk.Tk):
         for n in notes:
             level = "warn" if n.startswith("EVENT") else "info"
             self.log_event(n, level)
-            if n.startswith("EVENT "):
-                self._beep(n.split()[1])
+            if n.startswith("EVENT ") and n.split()[1] in EVENT_SOUNDS:
+                self.sound(EVENT_SOUNDS[n.split()[1]])
         self._update_fields()
         self._update_readouts()
         self._mark_dirty()
 
     # ------------------------------------------------------------------ output widgets
     def log_event(self, text, level="info"):
-        stamp = time.strftime("%H:%M:%S")
         t = self.events_txt
-        t.configure(state="normal")
-        t.insert("end", stamp + "  ", "muted")
-        t.insert("end", text + "\n", level)
+        self._append(t, [(time.strftime("%H:%M:%S") + "  ", "muted"), (text + "\n", level)])
         if int(t.index("end-1c").split(".")[0]) > 2000:
+            t.configure(state="normal")
             t.delete("1.0", "200.0")
-        t.see("end")
-        t.configure(state="disabled")
+            t.configure(state="disabled")
         if self.logger is not None and level != "muted":
             self.logger.event(text)
 
     def add_raw(self, text, level="info"):
         t = self.raw_txt
-        t.configure(state="normal")
-        t.insert("end", text + "\n", level)
+        self._append(t, [(text + "\n", level)])
         self._raw_lines += 1
         if self._raw_lines > 600:
+            t.configure(state="normal")
             t.delete("1.0", "101.0")
+            t.configure(state="disabled")
             self._raw_lines -= 100
-        t.see("end")
-        t.configure(state="disabled")
 
     def _update_fields(self):
         tv = self.fields_tv
-        latest = self.model.latest
-        existing = set(tv.get_children())
-        for k in sorted(latest):
-            v = latest[k]
-            s = "{:.3f}".format(v) if isinstance(v, float) else str(v)
-            if k in existing:
-                tv.item(k, values=(s,))
-            else:
-                tv.insert("", "end", iid=k, text=k, values=(s,))
+        rows = dict(self.model.latest)
         if self.model.rssi is not None:
-            for k, v in (("rssi_dbm", self.model.rssi), ("snr_db", self.model.snr)):
-                if k in existing:
-                    tv.item(k, values=(v,))
-                else:
-                    tv.insert("", "end", iid=k, text=k, values=(v,))
+            rows["rssi_dbm"] = self.model.rssi
+            rows["snr_db"] = self.model.snr
+        existing = set(tv.get_children())
+        for k in sorted(rows, key=lambda k: (FIELD_ORDER.index(k) if k in FIELD_ORDER else 99, k)):
+            v = rows[k]
+            val = "{:.3f}".format(v).rstrip("0").rstrip(".") if isinstance(v, float) else str(v)
+            label = FIELD_LABELS.get(k, k)
+            if k in existing:
+                tv.item(k, values=(label, val))
+            else:
+                tv.insert("", "end", iid=k, values=(label, val))
 
     def _fmt_len(self, m):
         if m is None or not isinstance(m, (int, float)) or m != m:
@@ -889,6 +1409,7 @@ class App(tk.Tk):
         self._chart_dirty = True
 
     def _tick(self):
+        self._watchdog()
         if self.link is not None:
             self._update_readouts()
             self._chart_dirty = True
@@ -919,18 +1440,57 @@ class App(tk.Tk):
         self.alt_chart.draw(xs, alts, x0, x1, self.pal, self.pal["alt"], self.units, marks, self.fonts)
         self.vel_chart.draw(xs, vels, x0, x1, self.pal, self.pal["vel"], self.units + "/s", marks, self.fonts)
 
-    def _beep(self, event):
-        if not self.sound_var.get() or event not in SOUND_EVENTS or sys.platform != "win32":
-            return
-        freq, dur = SOUND_EVENTS[event]
+    def sound(self, name):
+        if self.sound_var.get():
+            self.sounds.play(name)
 
-        def go():
-            try:
-                import winsound
-                winsound.Beep(freq, dur)
-            except Exception:
-                pass
-        threading.Thread(target=go, daemon=True).start()
+    def _alert(self, key, text, sound, level="bad"):
+        if key in self._alerts:
+            return
+        self._alerts.add(key)
+        self.log_event(text, level)
+        self.sound(sound)
+
+    def _clear_alert(self, key, text=None):
+        if key in self._alerts:
+            self._alerts.discard(key)
+            if text:
+                self.log_event(text, "good")
+
+    def _check_alerts(self, prev_state, data):
+        new_state = self.model.state or ""
+        if new_state.startswith("ARMED") and not prev_state.startswith("ARMED"):
+            self.sound("armed")
+        elif prev_state.startswith("ARMED") and new_state.startswith("SAFE"):
+            self.sound("disarmed")
+        vb, soc = data.get("vbat_v"), data.get("soc_pct")
+        low = (isinstance(vb, (int, float)) and 0 < vb < LOW_BATT_V) or \
+              (isinstance(soc, (int, float)) and 0 < soc < LOW_SOC_PCT and isinstance(vb, (int, float)) and vb > 0)
+        if low:
+            self._alert("battery", "Rocket battery LOW ({}{})".format(
+                "{:.2f} V".format(vb) if isinstance(vb, (int, float)) else "",
+                ", {}%".format(soc) if isinstance(soc, (int, float)) else ""), "alarm")
+        flags = [data.get(k) for k in ("loop_ok", "baro_ok", "imu_ok")]
+        if any(f == 0 for f in flags):
+            names = [n for n, f in zip(("flight loop", "barometer", "IMU"), flags) if f == 0]
+            self._alert("sensors", "Rocket check failing: " + ", ".join(names), "warn")
+        elif all(f == 1 for f in flags):
+            self._clear_alert("sensors", "Rocket sensors OK again")
+
+    def _watchdog(self):
+        """Telemetry stopped while a session is running."""
+        if self.link is None or self.model.packets == 0:
+            return
+        if self.profile.get("link") == "ble_rocketv2" and not self._live_on:
+            return                     # V2 only sends when asked
+        if (self.model.state or "") == "LANDED":
+            return                     # V3 stops sending after landing on purpose
+        age = self.model.age()
+        if age is not None and age > TELEMETRY_TIMEOUT_S:
+            self._alert("telemetry", "NO TELEMETRY for {:.0f} s".format(age), "alarm")
+        elif age is not None and age < 2:
+            self._clear_alert("telemetry", "Telemetry back")
+
 
     def open_updater(self):
         launcher = sys.modules.get("rgs_launcher")
@@ -959,6 +1519,11 @@ def main():
         try:  # sharp text on high-DPI screens
             import ctypes
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            pass
+        try:  # own taskbar entry with the app logo, even when run from Python
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("DavidShapsis.RocketGroundStation")
         except Exception:
             pass
     app = App()

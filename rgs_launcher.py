@@ -38,7 +38,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-LAUNCHER_VERSION = "1.1"
+LAUNCHER_VERSION = "1.2"
 DEFAULT_REPO = "https://github.com/DavidShapsis/Rocketry-Ground-Station"
 APP_MODULES = ("ground_station", "gs_core", "gs_links", "gs_v2")
 ENTRY_FILE = "ground_station.py"
@@ -304,7 +304,9 @@ def stage_zip(data, subdir, info):
             continue
         rel = n[len(root):]
         ok = (("/" not in rel and (rel.endswith(".py") or rel in ("requirements.txt", "README.md")))
-              or (rel.startswith("profiles/") and rel.count("/") == 1 and rel.endswith(".json")))
+              or (rel.startswith("profiles/") and rel.count("/") == 1 and rel.endswith(".json"))
+              or (rel.startswith("assets/") and rel.count("/") == 1
+                  and rel.lower().endswith((".png", ".ico", ".gif"))))
         if not ok:
             continue
         dest = os.path.normpath(os.path.join(NEW_DIR, rel))
@@ -392,6 +394,15 @@ def open_update_window(parent=None, on_restart=None):
 
     standalone = parent is None
     win = tk.Tk() if standalone else tk.Toplevel(parent)
+    if standalone:
+        for folder in (CODE_DIR, BUILTIN_DIR):
+            icon = os.path.join(folder, "assets", "logo_48.png")
+            if os.path.isfile(icon):
+                try:
+                    win.iconphoto(True, tk.PhotoImage(master=win, file=icon))
+                    break
+                except tk.TclError:
+                    pass
     win.title("Update from repo")
     win.geometry("780x480")
     win.minsize(700, 420)

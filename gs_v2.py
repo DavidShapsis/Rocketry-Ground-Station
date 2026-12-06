@@ -279,6 +279,7 @@ class RocketV2Client:
                 rep = await self.command("V", quiet=True)
                 if rep is None or rep["kind"] != "live":
                     self.log("PAD CHECK FAIL: no live data from rocket", "bad")
+                    self.emit("sound", "fail")
                     return False
                 rows.append(rep)
                 await asyncio.sleep(0.3)
@@ -288,6 +289,9 @@ class RocketV2Client:
                 self.log("PAD CHECK FAIL: " + p, "bad")
             if ok:
                 self.log("PAD CHECK PASSED", "good")
+                self.emit("sound", "ok")
+            else:
+                self.emit("sound", "fail")
             return ok
         finally:
             if was_live:
@@ -297,6 +301,7 @@ class RocketV2Client:
         st = await self.command("S", quiet=True)
         if st is None or st["kind"] != "status":
             self.log("Not armed: no status from rocket", "bad")
+            self.emit("sound", "fail")
             return
         if st["armed"]:
             self.log("Rocket is already ARMED", "warn")
@@ -304,6 +309,7 @@ class RocketV2Client:
         if st["servo"] != "L":
             self.log("Not armed: servo is {}. The rocket only arms with the servo LOCKED. "
                      "Press Lock first.".format(SERVO_NAMES.get(st["servo"], st["servo"])), "bad")
+            self.emit("sound", "fail")
             return
         if st["test"]:
             if not await self._ask("yesno", "Test mode",
@@ -317,13 +323,14 @@ class RocketV2Client:
                                   "WARNING: pad check FAILED. Arming now may cause a bad deployment.\n\n"
                                   "Type ARM to arm anyway:")
             if (ans or "").strip() != "ARM":
-                self.log("Not armed.")
+                self.log("Not armed.", "bad")
                 return
         rep = await self.command("A", quiet=True)
         if rep is not None and rep["kind"] == "status" and rep["armed"]:
             self.log("ARMED. " + self.describe_status(rep), "bad")
         else:
             self.log("Arm command sent but rocket did not report armed", "bad")
+            self.emit("sound", "fail")
 
     async def toggle_test(self):
         st = await self.command("S", quiet=True)

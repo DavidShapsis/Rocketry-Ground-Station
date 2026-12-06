@@ -336,6 +336,10 @@ class IconButton(tk.Canvas):
             self.create_oval(m - r, m - r, m + r, m + r, fill=c, outline=c)
             if self.kind == "eye_off":
                 self.create_line(4, s - 4, s - 4, 4, fill=c, width=2)
+        elif self.kind == "menu":
+            for dy in (-0.22, 0, 0.22):
+                y = m + s * dy
+                self.create_line(s * 0.24, y, s * 0.76, y, fill=c, width=max(2, s * 0.09), capstyle="round")
         elif self.kind == "gear":
             ro, ri = s * 0.42, s * 0.30
             pts = []
@@ -578,6 +582,8 @@ class App(tk.Tk):
             t.tag_configure("info", foreground=p["fg"])
         self._chart_dirty = True
         self._update_readouts()
+        if self.settings_win is not None and self.settings_win.winfo_exists() and getattr(self, "_nav", None):
+            self._settings_show(getattr(self, "_settings_page", "Rocket"))
 
     def set_dark(self, *_):
         self.theme = "night" if self.dark_var.get() else "day"
@@ -614,16 +620,14 @@ class App(tk.Tk):
         # ---------------- top bar
         top = ttk.Frame(self, padding=(10, 6))
         top.pack(side="top", fill="x")
-        # right-hand items are packed first so they never get squeezed off screen
-        ttk.Button(top, text="Settings", command=self.open_settings).pack(side="right", padx=(6, 0))
-        ttk.Button(top, text="Update", command=self.open_updater).pack(side="right", padx=(6, 0))
-
+        self.menu_btn = custom(IconButton(top, "menu", pal, self.show_main_menu, size=28))
+        self.menu_btn.pack(side="left", padx=(0, 8))
         if self.icons.get(32):
             self.style(tk.Label(top, image=self.icons[32], bd=0), bg="panel").pack(side="left", padx=(0, 8))
         ttk.Label(top, text=APP_NAME, font=f["title"]).pack(side="left")
         self.profile_lbl = ttk.Label(top, text="", style="Link.TLabel", cursor="hand2")
         self.profile_lbl.pack(side="left", padx=(12, 16))
-        self.profile_lbl.bind("<Button-1>", lambda e: self.open_settings())
+        self.profile_lbl.bind("<Button-1>", lambda e: self.open_settings("Rocket"))
         self.port_lbl = ttk.Label(top, text="Port")
         self.port_lbl.pack(side="left")
         self.port_var = tk.StringVar()
@@ -634,22 +638,22 @@ class App(tk.Tk):
         self.connect_btn = ttk.Button(top, text="Connect", style="Accent.TButton", command=self.toggle_connect,
                                       width=12)
         self.connect_btn.pack(side="left")
+        self.link_dot = self.style(tk.Label(top, text="\u25cf", font=f["bold"]), bg="panel", fg="muted")
+        self.link_dot.pack(side="left", padx=(12, 4))
+        self.link_lbl = ttk.Label(top, text="Not connected", font=f["bold"])
+        self.link_lbl.pack(side="left")
+        self.progress_lbl = ttk.Label(top, text="", style="Muted.TLabel")
+        self.progress_lbl.pack(side="left", padx=(12, 0))
+        self.log_path = None          # current session CSV, shown in Settings > Paths and info
+        self.log_error = None
 
-        # ---------------- status bar
-        status = ttk.Frame(self, padding=(8, 2))
-        status.pack(side="bottom", fill="x")
-        self.link_dot = self.style(tk.Label(status, text="●", font=f["bold"]), bg="panel", fg="muted")
-        self.link_dot.pack(side="left", padx=(0, 4))
-        self.link_lbl = ttk.Label(status, text="Not connected", font=f["bold"])
-        self.link_lbl.pack(side="left", padx=(0, 20))
-        self.status_lbl = ttk.Label(status, text="Not logging", style="Muted.TLabel")
-        self.status_lbl.pack(side="left")
-        launcher = sys.modules.get("rgs_launcher")
-        self.code_lbl = ttk.Label(status, text=launcher.describe_current() if launcher else "Code: source files",
-                                  style="Muted.TLabel")
-        self.code_lbl.pack(side="right")
-        self.progress_lbl = ttk.Label(status, text="", style="Muted.TLabel")
-        self.progress_lbl.pack(side="right", padx=(0, 20))
+        self.main_menu = tk.Menu(self, tearoff=0)
+        self.main_menu.add_command(label="Update from repo...", command=self.open_updater)
+        self.main_menu.add_command(label="Settings", command=lambda: self.open_settings("Rocket"))
+        self.main_menu.add_command(label="Paths and info", command=lambda: self.open_settings("Paths and info"))
+        self.main_menu.add_separator()
+        self.main_menu.add_command(label="Open flight log...", command=self.open_flight_log)
+        self.main_menu.add_command(label="Open logs folder", command=self.open_logs_folder)
 
         # ---------------- body: [rail] [left | center | right] [rail]
         body = ttk.Frame(self, style="Bg.TFrame", padding=(8, 4, 8, 8))
@@ -1015,8 +1019,22 @@ class App(tk.Tk):
         ttk.Button(p, text="Restart", command=self.sim_restart).pack(side="left", fill="x", expand=True, padx=2)
 
     # ------------------------------------------------------------------ settings window
-    def open_settings(self):
+    def show_main_menu(self):
+        p = self.pal
+        self.main_menu.configure(bg=p["panel2"], fg=p["fg"], activebackground=p["accent"],
+                                 activeforeground="#ffffff", bd=0, font=self.fonts["norm"])
+        x = self.menu_btn.winfo_rootx()
+        y = self.menu_btn.winfo_rooty() + self.menu_btn.winfo_height() + 2
+        try:
+            self.main_menu.tk_popup(x, y)
+        finally:
+            self.main_menu.grab_release()
+
+    SETTINGS_PAGES = ("Rocket", "Display", "Layout", "Updates", "Paths and info")
+
+    def open_settings(self, page="Rocket"):
         if self.settings_win is not None and self.settings_win.winfo_exists():
+            self._settings_show(page)
             self.settings_win.deiconify()
             self.settings_win.lift()
             self.settings_win.focus_force()
@@ -1026,57 +1044,74 @@ class App(tk.Tk):
         win = self.settings_win = tk.Toplevel(self)
         win.title("Settings")
         win.transient(self)
-        win.geometry("560x700")
-        win.minsize(480, 520)
-        self.style(win, bg="panel")
-        win.configure(bg=self.pal["panel"])
-        frm = ttk.Frame(win, padding=(18, 10))
-        frm.pack(fill="both", expand=True)
-        frm.columnconfigure(1, weight=1)
+        win.geometry("700x470")
+        win.minsize(620, 420)
+        self.style(win, bg="bg")
+        win.configure(bg=self.pal["bg"])
+        win.columnconfigure(1, weight=1)
+        win.rowconfigure(0, weight=1)
 
-        def section(row, title):
-            ttk.Separator(frm).grid(row=row, column=0, columnspan=3, sticky="ew", pady=(8, 4))
-            ttk.Label(frm, text=title.upper(), style="Muted.TLabel", font=f["label"]).grid(
-                row=row + 1, column=0, columnspan=3, sticky="w", pady=(0, 4))
+        # sidebar
+        side = ttk.Frame(win, padding=(10, 14))
+        side.grid(row=0, column=0, sticky="ns")
+        if self.icons.get(48):
+            self.style(tk.Label(side, image=self.icons[48], bd=0), bg="panel").pack(anchor="w", pady=(0, 12))
+        self._nav = {}
+        for name in self.SETTINGS_PAGES:
+            lbl = self.style(tk.Label(side, text=name, anchor="w", padx=12, pady=7, cursor="hand2",
+                                      font=f["norm"], width=14), bg="panel", fg="fg")
+            lbl.pack(fill="x", pady=1)
+            lbl.bind("<Button-1>", lambda e, n=name: self._settings_show(n))
+            self._nav[name] = lbl
+        ttk.Label(side, text="Version " + VERSION, style="Muted.TLabel").pack(side="bottom", anchor="w")
 
-        def toggle_row(row, text, var):
-            ttk.Label(frm, text=text).grid(row=row, column=0, columnspan=2, sticky="w", pady=1)
-            t = ToggleSwitch(frm, var, pal)
+        # pages
+        holder = ttk.Frame(win, style="Bg.TFrame")
+        holder.grid(row=0, column=1, sticky="nsew", padx=(1, 0))
+        holder.columnconfigure(0, weight=1)
+        holder.rowconfigure(0, weight=1)
+        self._pages = {}
+
+        def page_frame(name):
+            fr = ttk.Frame(holder, padding=(22, 16))
+            fr.grid(row=0, column=0, sticky="nsew")
+            fr.columnconfigure(1, weight=1)
+            ttk.Label(fr, text=name, font=f["title"]).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 12))
+            self._pages[name] = fr
+            return fr
+
+        def toggle_row(fr, row, text, var):
+            ttk.Label(fr, text=text).grid(row=row, column=0, columnspan=2, sticky="w", pady=4)
+            t = ToggleSwitch(fr, var, pal)
             self._custom.append(t)
-            t.grid(row=row, column=2, sticky="e", pady=1)
+            t.grid(row=row, column=2, sticky="e", pady=4)
 
-        head = ttk.Frame(frm)
-        head.grid(row=0, column=0, columnspan=3, sticky="ew")
-        if self.icons.get(64):
-            self.style(tk.Label(head, image=self.icons[64], bd=0), bg="panel").pack(side="left", padx=(0, 12))
-        tx = ttk.Frame(head)
-        tx.pack(side="left", fill="x")
-        ttk.Label(tx, text=APP_NAME, font=f["title"]).pack(anchor="w")
-        ttk.Label(tx, text="Version " + VERSION, style="Muted.TLabel").pack(anchor="w")
-        launcher = sys.modules.get("rgs_launcher")
-        ttk.Label(tx, text=launcher.describe_current() if launcher else "Code: source files",
-                  style="Muted.TLabel").pack(anchor="w")
+        def combo_row(fr, row, text, var, values):
+            ttk.Label(fr, text=text).grid(row=row, column=0, columnspan=2, sticky="w", pady=4)
+            ttk.Combobox(fr, textvariable=var, state="readonly", width=12, values=values).grid(
+                row=row, column=2, sticky="e", pady=4)
 
-        section(1, "Rocket")
-        ttk.Label(frm, text="Profile").grid(row=3, column=0, sticky="w", pady=1)
-        self.set_profile_cb = ttk.Combobox(frm, state="readonly", values=[p["name"] for p in self.profiles])
-        self.set_profile_cb.grid(row=3, column=1, columnspan=2, sticky="ew", pady=1)
-        self.set_profile_cb.set(self.profile["name"] if self.profile else "")
+        # Rocket
+        fr = page_frame("Rocket")
+        ttk.Label(fr, text="Profile").grid(row=1, column=0, sticky="w", pady=4)
+        self.set_profile_cb = ttk.Combobox(fr, state="readonly", values=[p["name"] for p in self.profiles])
+        self.set_profile_cb.grid(row=1, column=1, columnspan=2, sticky="ew", pady=4, padx=(10, 0))
         self.set_profile_cb.bind("<<ComboboxSelected>>",
                                  lambda e: self._select_profile_name(self.set_profile_cb.get()))
-        self.set_notes = ttk.Label(frm, text="", style="Muted.TLabel", justify="left", wraplength=480)
-        self.set_notes.grid(row=4, column=0, columnspan=3, sticky="w", pady=(2, 0))
+        self.set_notes = ttk.Label(fr, text="", style="Muted.TLabel", justify="left", wraplength=420)
+        self.set_notes.grid(row=2, column=0, columnspan=3, sticky="w", pady=(8, 0))
         self._refresh_settings_profile()
 
-        section(5, "Display")
-        ttk.Label(frm, text="Units").grid(row=7, column=0, sticky="w", pady=1)
-        ub = ttk.Frame(frm)
-        ub.grid(row=7, column=2, sticky="e")
+        # Display
+        fr = page_frame("Display")
+        ttk.Label(fr, text="Units").grid(row=1, column=0, sticky="w", pady=4)
+        ub = ttk.Frame(fr)
+        ub.grid(row=1, column=2, sticky="e")
         ttk.Radiobutton(ub, text="Meters", value="m", variable=self.units_var).pack(side="left", padx=(0, 8))
         ttk.Radiobutton(ub, text="Feet", value="ft", variable=self.units_var).pack(side="left")
-        ttk.Label(frm, text="Theme").grid(row=8, column=0, sticky="w", pady=1)
-        th = ttk.Frame(frm)
-        th.grid(row=8, column=2, sticky="e", pady=1)
+        ttk.Label(fr, text="Theme").grid(row=2, column=0, sticky="w", pady=4)
+        th = ttk.Frame(fr)
+        th.grid(row=2, column=2, sticky="e", pady=4)
         lt = ttk.Label(th, text="Light", cursor="hand2")
         lt.pack(side="left", padx=(0, 6))
         lt.bind("<Button-1>", lambda e: self.dark_var.set(False))
@@ -1086,41 +1121,82 @@ class App(tk.Tk):
         dk = ttk.Label(th, text="Dark", cursor="hand2")
         dk.pack(side="left", padx=(6, 0))
         dk.bind("<Button-1>", lambda e: self.dark_var.set(True))
-        toggle_row(9, "Sound (arming, pad check, alarms)", self.sound_var)
-        tsb = ttk.Frame(frm)
-        tsb.grid(row=9, column=1, sticky="e", padx=(0, 10))
-        ttk.Button(tsb, text="Test sounds", command=self.test_sounds).pack()
-        ttk.Label(frm, text="Graph time window").grid(row=10, column=0, columnspan=2, sticky="w", pady=1)
-        ttk.Combobox(frm, textvariable=self.window_var, state="readonly", width=12,
-                     values=[w[0] for w in WINDOWS]).grid(row=10, column=2, sticky="e", pady=1)
+        combo_row(fr, 3, "Altitude / velocity text size", self.readout_var, list(READOUT_SIZES))
+        combo_row(fr, 4, "ARM button color (V2)", self.arm_color_var, list(ARM_COLORS))
+        combo_row(fr, 5, "Disarm button color (V2)", self.disarm_color_var, list(DISARM_COLORS))
+        combo_row(fr, 6, "Graph time window", self.window_var, [w[0] for w in WINDOWS])
+        toggle_row(fr, 7, "Sound (arming, pad check, alarms)", self.sound_var)
+        ttk.Button(fr, text="Test sounds", command=self.test_sounds).grid(row=8, column=2, sticky="e", pady=4)
 
-        def combo_row(row, text, var, values):
-            ttk.Label(frm, text=text).grid(row=row, column=0, columnspan=2, sticky="w", pady=1)
-            ttk.Combobox(frm, textvariable=var, state="readonly", width=12, values=values).grid(
-                row=row, column=2, sticky="e", pady=1)
-        combo_row(11, "Altitude / velocity text size", self.readout_var, list(READOUT_SIZES))
-        combo_row(12, "ARM button color (V2)", self.arm_color_var, list(ARM_COLORS))
-        combo_row(13, "Disarm button color (V2)", self.disarm_color_var, list(DISARM_COLORS))
+        # Layout
+        fr = page_frame("Layout")
+        toggle_row(fr, 1, "Telemetry panel (left)", self.left_var)
+        toggle_row(fr, 2, "Controls and log panel (right)", self.right_var)
+        toggle_row(fr, 3, "Velocity graph", self.vel_var)
+        ttk.Label(fr, text="Drag the gaps between panels or graphs to resize them. Collapse the "
+                           "CONTROLS and LOG sections with their arrows.", style="Muted.TLabel",
+                  wraplength=420, justify="left").grid(row=4, column=0, columnspan=3, sticky="w", pady=(10, 4))
+        ttk.Button(fr, text="Reset layout", command=self.reset_layout).grid(row=5, column=0, sticky="w", pady=4)
 
-        section(14, "Layout")
-        toggle_row(16, "Telemetry panel (left)", self.left_var)
-        toggle_row(17, "Controls and log panel (right)", self.right_var)
-        toggle_row(18, "Velocity graph", self.vel_var)
-        ttk.Label(frm, text="Drag the gaps between panels to resize them.", style="Muted.TLabel").grid(
-            row=19, column=0, columnspan=2, sticky="w", pady=1)
-        ttk.Button(frm, text="Reset layout", command=self.reset_layout).grid(row=19, column=2, sticky="e", pady=1)
+        # Updates
+        fr = page_frame("Updates")
+        launcher = sys.modules.get("rgs_launcher")
+        ttk.Label(fr, text=launcher.describe_current() if launcher else "Code: source files (no .exe launcher)",
+                  wraplength=420, justify="left").grid(row=1, column=0, columnspan=3, sticky="w", pady=4)
+        ttk.Label(fr, text="Fetch the newest ground station code from the GitHub repo. The old code is kept "
+                           "so you can restore it.", style="Muted.TLabel", wraplength=420,
+                  justify="left").grid(row=2, column=0, columnspan=3, sticky="w", pady=4)
+        ttk.Button(fr, text="Update from repo...", style="Accent.TButton",
+                   command=self.open_updater).grid(row=3, column=0, sticky="w", pady=8)
 
-        section(20, "Updates and files")
-        ub2 = ttk.Frame(frm)
-        ub2.grid(row=22, column=0, columnspan=3, sticky="ew")
-        ttk.Button(ub2, text="Update from repo...", style="Accent.TButton",
-                   command=self.open_updater).pack(side="left")
-        ttk.Button(ub2, text="Open logs folder", command=self.open_logs_folder).pack(side="left", padx=6)
+        # Paths and info
+        fr = page_frame("Paths and info")
+        self._path_vars = {}
+        for i, key in enumerate(("Session log", "Logs folder", "App folder", "Settings file", "Code folder")):
+            ttk.Label(fr, text=key).grid(row=i + 1, column=0, sticky="w", pady=3)
+            var = tk.StringVar()
+            ttk.Entry(fr, textvariable=var, state="readonly").grid(row=i + 1, column=1, columnspan=2,
+                                                                    sticky="ew", pady=3, padx=(10, 0))
+            self._path_vars[key] = var
+        self.code_info_lbl = ttk.Label(fr, text="", style="Muted.TLabel", wraplength=420, justify="left")
+        self.code_info_lbl.grid(row=6, column=0, columnspan=3, sticky="w", pady=(10, 4))
+        pb = ttk.Frame(fr)
+        pb.grid(row=7, column=0, columnspan=3, sticky="w", pady=6)
+        ttk.Button(pb, text="Open logs folder", command=self.open_logs_folder).pack(side="left")
+        ttk.Button(pb, text="Open app folder", command=lambda: self._open_folder(gs_core.app_dir())).pack(
+            side="left", padx=6)
 
-        ttk.Button(frm, text="Close", command=win.destroy).grid(row=23, column=2, sticky="e", pady=(10, 0))
-        win.update_idletasks()
-        h = min(frm.winfo_reqheight() + 4, self.winfo_screenheight() - 80)
-        win.geometry("560x{}".format(h))
+        ttk.Button(holder, text="Close", command=win.destroy).grid(row=1, column=0, sticky="e", padx=16, pady=12)
+        self.apply_theme()
+        self._settings_show(page)
+
+    def _settings_show(self, page):
+        if page not in self._pages:
+            page = "Rocket"
+        self._pages[page].tkraise()
+        for name, lbl in self._nav.items():
+            on = name == page
+            lbl.configure(bg=self.pal["accent"] if on else self.pal["panel"],
+                          fg="#ffffff" if on else self.pal["fg"])
+        self._settings_page = page
+        if page == "Paths and info":
+            self._refresh_paths()
+
+    def _refresh_paths(self):
+        if not getattr(self, "_path_vars", None) or not self.settings_win or not self.settings_win.winfo_exists():
+            return
+        app = gs_core.app_dir()
+        self._path_vars["Session log"].set(self.log_path or ("Not logging: " + self.log_error if self.log_error
+                                                             else "Not logging (connect to start a log)"))
+        self._path_vars["Logs folder"].set(os.path.join(app, "logs"))
+        self._path_vars["App folder"].set(app)
+        self._path_vars["Settings file"].set(self.settings_path)
+        self._path_vars["Code folder"].set(os.path.dirname(os.path.abspath(__file__)))
+        launcher = sys.modules.get("rgs_launcher")
+        info = launcher.describe_current() if launcher else "Code: source files"
+        if launcher:
+            info += "\nLauncher {}".format(launcher.LAUNCHER_VERSION)
+        self.code_info_lbl.configure(text="{}\nApp version {}".format(info, VERSION))
 
     def test_sounds(self):
         if sys.platform != "win32":
@@ -1142,6 +1218,9 @@ class App(tk.Tk):
     def open_logs_folder(self):
         path = os.path.join(gs_core.app_dir(), "logs")
         os.makedirs(path, exist_ok=True)
+        self._open_folder(path)
+
+    def _open_folder(self, path):
         try:
             if sys.platform == "win32":
                 os.startfile(path)
@@ -1150,7 +1229,7 @@ class App(tk.Tk):
             else:
                 subprocess.Popen(["xdg-open", path])
         except Exception as e:
-            messagebox.showinfo(APP_NAME, "Logs are in:\n{}\n\n({})".format(path, e))
+            messagebox.showinfo(APP_NAME, "Folder:\n{}\n\n({})".format(path, e))
 
     # ------------------------------------------------------------------ profiles / ports
     def _select_profile_name(self, name):
@@ -1242,10 +1321,11 @@ class App(tk.Tk):
         self._hide_file_view_ui()
         try:
             self.logger = SessionLogger(prof["id"])
-            self.status_lbl.configure(text="Logging to " + self.logger.csv_path)
+            self.log_path, self.log_error = self.logger.csv_path, None
+            self._refresh_paths()
         except OSError as e:
             self.logger = None
-            self.status_lbl.configure(text="NOT LOGGING: {}".format(e))
+            self.log_path, self.log_error = None, str(e)
             self.log_event("Cannot create log file: {}".format(e), "bad")
         self.log_event("Connecting: " + prof["name"])
         self.link.start()
@@ -1261,6 +1341,8 @@ class App(tk.Tk):
             self.log_event("Session saved: " + self.logger.csv_path)
             self.logger.close()
             self.logger = None
+            self.log_path = None
+            self._refresh_paths()
         self.connect_btn.configure(text="Connect", style="Accent.TButton")
         self._refresh_settings_profile()
         self._set_link("Not connected", "idle")

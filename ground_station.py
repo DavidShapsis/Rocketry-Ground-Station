@@ -151,6 +151,11 @@ def nice_step(span, target=5):
     return 10 * mag
 
 
+MARK_LABELS = {"TAKEOFF_DETECTED": "TAKEOFF", "LAUNCH": "TAKEOFF", "LIFTOFF": "TAKEOFF",
+               "MOTOR_BURNOUT": "BURNOUT", "APOGEE_DETECTED": "APOGEE", "SERVO_DEPLOYED": "DEPLOY",
+               "LANDED": "LANDED"}
+
+
 class Chart(tk.Canvas):
     """Light strip chart drawn straight on a Tk canvas (cheap on old laptops)."""
 
@@ -158,14 +163,36 @@ class Chart(tk.Canvas):
         super().__init__(master, highlightthickness=0, **kw)
         self.title = title
 
-    def draw(self, xs, ys, x0, x1, pal, color, unit, marks=(), fonts=None):
+    def draw(self, xs, ys, x0, x1, pal, color, unit, marks=(), fonts=None, labels=True):
         self.delete("all")
         w, h = self.winfo_width(), self.winfo_height()
         if w < 50 or h < 40:
             return
         f_small = fonts["small"]
-        L, R, T, B = 58, 12, 22, 22
-        pw, ph = w - L - R, h - T - B
+        L, R, B = 58, 12, 22
+        pw = w - L - R
+        if x1 - x0 <= 0:
+            x1 = x0 + 1
+        sx = pw / (x1 - x0)
+        X = lambda x: L + (x - x0) * sx
+        # event markers: labels go in their own strip above the plot, never on the data
+        shown = [(t, MARK_LABELS[n]) for t, n in marks if n in MARK_LABELS and x0 <= t <= x1]
+        placed, lane_end = [], []
+        if labels and shown:
+            fnt = tkfont.Font(font=f_small)
+            for t, label in shown:
+                xx = X(t)
+                tw = fnt.measure(label)
+                lx = min(xx + 3, L + pw - tw)            # keep inside the chart width
+                lane = next((i for i, e in enumerate(lane_end) if e < lx), len(lane_end))
+                if lane == len(lane_end):
+                    lane_end.append(0)
+                lane_end[lane] = lx + tw + 8
+                placed.append((xx, lx, lane, label))
+        T = 22 + 14 * len(lane_end)
+        ph = h - T - B
+        if ph < 20:
+            return
         self.create_text(L, 4, text="{} ({})".format(self.title, unit), anchor="nw",
                          fill=pal["muted"], font=f_small)
         pts = [(x, y) for x, y in zip(xs, ys) if x0 <= x <= x1 and y == y]
@@ -179,11 +206,7 @@ class Chart(tk.Canvas):
             hi = lo + 1.0
         pad = (hi - lo) * 0.08
         lo, hi = lo - pad, hi + pad
-        if x1 - x0 <= 0:
-            x1 = x0 + 1
-        sx = pw / (x1 - x0)
         sy = ph / (hi - lo)
-        X = lambda x: L + (x - x0) * sx
         Y = lambda y: T + ph - (y - lo) * sy
         # grid
         st = nice_step(hi - lo, 4)
@@ -191,7 +214,9 @@ class Chart(tk.Canvas):
         while v <= hi:
             yy = Y(v)
             self.create_line(L, yy, L + pw, yy, fill=pal["grid"], width=2 if abs(v) < 1e-9 else 1)
-            self.create_text(L - 6, yy, text="{:g}".format(round(v, 6)), anchor="e", fill=pal["muted"], font=f_small)
+            if yy > T + 6:                       # no tick label jammed against the top edge
+                self.create_text(L - 6, yy, text="{:g}".format(round(v, 6)), anchor="e",
+                                 fill=pal["muted"], font=f_small)
             v += st
         stx = nice_step(x1 - x0, 6)
         v = math.ceil(x0 / stx) * stx
@@ -201,19 +226,13 @@ class Chart(tk.Canvas):
             self.create_text(xx, T + ph + 4, text="{:g}s".format(round(v, 3)), anchor="n", fill=pal["muted"], font=f_small)
             v += stx
         self.create_rectangle(L, T, L + pw, T + ph, outline=pal["grid"])
-        lane_end = []                      # stagger labels so close events do not overlap
-        for t, name in marks:
-            if x0 <= t <= x1:
-                xx = X(t)
-                self.create_line(xx, T, xx, T + ph, fill=pal["mark"], dash=(4, 3))
-                label = name.replace("_DETECTED", "").replace("_", " ")
-                lane = next((i for i, e in enumerate(lane_end) if e < xx), len(lane_end))
-                if lane == len(lane_end):
-                    lane_end.append(0)
-                tid = self.create_text(xx + 3, T + 3 + 13 * (lane % 6), text=label, anchor="nw",
-                                       fill=pal["mark"], font=f_small)
-                bb = self.bbox(tid)
-                lane_end[lane] = bb[2] + 4 if bb else xx + 60
+        for t, label in shown:
+            xx = X(t)
+            self.create_line(xx, T, xx, T + ph, fill=pal["mark"], dash=(4, 3))
+        for xx, lx, lane, label in placed:
+            ly = 20 + 14 * lane
+            self.create_line(xx, ly + 7, xx, T, fill=pal["mark"], dash=(2, 2))
+            self.create_text(lx, ly, text=label, anchor="nw", fill=pal["mark"], font=f_small)
         if len(pts) >= 2:
             step = max(1, len(pts) // (pw * 2))
             sel = pts[::step]
@@ -685,10 +704,6 @@ class App(tk.Tk):
         ttk.Combobox(bar, textvariable=self.window_var, state="readonly", width=12,
                      values=[w[0] for w in WINDOWS]).pack(side="left")
         ttk.Button(bar, text="Open flight log...", command=self.open_flight_log).pack(side="left", padx=6)
-        vlbl = ttk.Label(bar, text="Velocity graph")
-        vlbl.pack(side="right", padx=(4, 0))
-        vlbl.bind("<Button-1>", lambda e: self.vel_var.set(not self.vel_var.get()))
-        custom(ToggleSwitch(bar, self.vel_var, pal)).pack(side="right")
         self.live_view_btn = ttk.Button(bar, text="Back to live", command=self.close_file_view)
         self.view_lbl = ttk.Label(bar, text="", style="Muted.TLabel")
         self.view_lbl.pack(side="left", padx=4)
@@ -703,7 +718,6 @@ class App(tk.Tk):
         # ---- right: controls on top, events / raw / fields below
         right = self.right = ttk.Frame(self.hpane, style="Bg.TFrame")
         right.columnconfigure(0, weight=1)
-        right.rowconfigure(4, weight=1)
 
         def bar(row, title, cmd, collapse_panel=False):
             fr = ttk.Frame(right, padding=(6, 4))
@@ -719,14 +733,13 @@ class App(tk.Tk):
             return btn
         self.ctx_btn = bar(0, "CONTROLS", self.toggle_ctx, collapse_panel=True)
         self.ctx = ttk.Frame(right, style="Bg.TFrame")
-        self.ctx.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        self.ctx.grid(row=1, column=0, sticky="nsew", pady=(6, 0))
         self._build_v2_panel()
         self._build_bridge_panel()
         self._build_sim_panel()
-        self.log_btn = bar(3, "LOG", self.toggle_log)
-        self.log_spacer = ttk.Frame(right, style="Bg.TFrame")
+        self.log_btn = bar(2, "LOG", self.toggle_log)
         nb = self.log_nb = ttk.Notebook(right)
-        nb.grid(row=4, column=0, sticky="nsew", pady=(4, 0))
+        nb.grid(row=3, column=0, sticky="nsew", pady=(4, 0))
         ev, raw, fl = ttk.Frame(nb), ttk.Frame(nb), ttk.Frame(nb)
         nb.add(ev, text="Events")
         nb.add(raw, text="Raw")
@@ -760,13 +773,24 @@ class App(tk.Tk):
 
     def _show_log(self):
         if self.layout.get("log", True):
-            self.log_spacer.grid_remove()
             self.log_nb.grid()
             self.log_btn.set_kind("up")
         else:
             self.log_nb.grid_remove()
-            self.log_spacer.grid(row=4, column=0, sticky="nsew")   # keeps the bars at the top
             self.log_btn.set_kind("down")
+        self._fill_sections()
+
+    def _fill_sections(self):
+        """Like VS Code: the open section takes the free height, collapsed bars sit at the
+        bottom. The log gets the space when open; otherwise the controls do."""
+        log_open = self.layout.get("log", True)
+        ctx_open = self.layout.get("ctx", True)
+        self.right.rowconfigure(3, weight=1 if log_open else 0)
+        self.right.rowconfigure(1, weight=1 if not log_open else 0)
+        fill = ctx_open and not log_open
+        for panel in (self.v2_panel, self.bridge_panel, self.sim_panel):
+            if panel.winfo_manager():
+                panel.pack_configure(fill="both" if fill else "x", expand=fill)
 
     def toggle_ctx(self):
         self.layout["ctx"] = not self.layout.get("ctx", True)
@@ -779,6 +803,8 @@ class App(tk.Tk):
         else:
             self.ctx.grid_remove()
             self.ctx_btn.set_kind("down")
+        if hasattr(self, "log_nb"):
+            self._fill_sections()
 
     def _capture_layout(self):
         panes = [str(p) for p in self.hpane.panes()]
@@ -1150,6 +1176,8 @@ class App(tk.Tk):
             self.bridge_panel.pack(fill="x")
         elif link == "sim":
             self.sim_panel.pack(fill="x")
+        if hasattr(self, "log_nb"):
+            self._fill_sections()
         self.notes_lbl.configure(text=prof.get("notes", ""))
         needs_port = link in ("serial_bridge", "serial")
         state = "normal" if needs_port else "disabled"
@@ -1564,7 +1592,8 @@ class App(tk.Tk):
         alts = [a * k for a in alts]
         vels = [v * k for v in vels]
         self.alt_chart.draw(xs, alts, x0, x1, self.pal, self.pal["alt"], self.units, marks, self.fonts)
-        self.vel_chart.draw(xs, vels, x0, x1, self.pal, self.pal["vel"], self.units + "/s", marks, self.fonts)
+        self.vel_chart.draw(xs, vels, x0, x1, self.pal, self.pal["vel"], self.units + "/s", marks, self.fonts,
+                            labels=False)
 
     def sound(self, name):
         if self.sound_var.get():

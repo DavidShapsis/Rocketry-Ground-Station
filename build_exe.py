@@ -14,7 +14,8 @@ import sys
 import PyInstaller.__main__
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-APP_FILES = ["ground_station.py", "gs_core.py", "gs_links.py", "gs_v2.py", "gs_assets.py"]
+# every ground station module: ground_station.py plus all gs_*.py in this folder
+APP_FILES = ["ground_station.py"] + sorted(f for f in os.listdir(HERE) if f.startswith("gs_") and f.endswith(".py"))
 
 os.chdir(HERE)
 args = [

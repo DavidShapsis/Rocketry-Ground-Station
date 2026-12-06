@@ -15,6 +15,8 @@ What it shows: flight state, altitude AGL, max altitude, vertical velocity (esti
 
 **Screen layout:** the left (telemetry) and right (controls and log) panels close with the small arrow in their header and reopen from the strip left on the edge of the window. Drag the gaps between panels, or between the two graphs, to resize. The Velocity graph switch hides the second graph. The menu (three lines, top left) opens **Update from repo**, **Settings** and **Paths and info** (current session log, logs folder, app folder, which code is running). **Settings** has pages for the profile, units (meters or feet), the Light/Dark theme slider, sounds, altitude/velocity text size, V2 ARM and Disarm button colors, panel switches, **Reset layout**, Update from repo and the logs folder. The layout is remembered.
 
+**Fullscreen:** the button at the top right fills the whole screen and hides the title bar and taskbar; click it again (or press Esc or F11) to go back.
+
 **Sounds** (Windows, can be turned off): rising chirp when V2 arms, falling chirp when it disarms, a short blip when a pad check passes, a low sad tone when a pad check fails or arming is refused, a warning when a V2 sensor flag fails, and an alarm when telemetry stops for 5 seconds mid-session, the link drops, or the rocket battery is low (under 3.5 V or 15%). Takeoff, apogee and landing get short tones. **Settings > Display > Test sounds** plays them.
 
 It is built for an old laptop: plain Tkinter, no heavy plotting library, graphs redrawn about 3 times a second.
@@ -148,8 +150,18 @@ The bridge also accepts `TX <address> <text>` from the uplink box, so a future r
 | File | What it is |
 |---|---|
 | `rgs_launcher.py` | Starts the program and handles Update from repo (this becomes the .exe) |
-| `ground_station.py` | The program (GUI) |
-| `gs_core.py` | Profiles, packet parsing, flight model, logging, log viewer |
+| `ground_station.py` | Entry point: starts the app (`main()`) |
+| `gs_app.py` | `App`, the main window: start-up, saved settings, theme, profiles, ports, connect and disconnect. Built from the mixins below |
+| `gs_ui_layout.py` | `LayoutMixin`: builds the window; collapsible, resizable panels; CONTROLS and LOG sections |
+| `gs_ui_controls.py` | `ControlsMixin`: V2, LoRa bridge and simulator control boxes, "Not connected" gating, button actions |
+| `gs_ui_telemetry.py` | `TelemetryMixin`: packet handling, readouts, graphs, event log, raw view, All fields, flight log viewer |
+| `gs_ui_settings.py` | `SettingsMixin`: top-left menu, paged Settings window, folders, hand-off to the updater |
+| `gs_alerts.py` | `AlertsMixin`: sounds, one-shot alerts, telemetry watchdog |
+| `gs_widgets.py` | Canvas widgets: `Chart`, `ToggleSwitch`, `IconButton`, `Rail` |
+| `gs_sound.py` | Sound patterns and `SoundPlayer` |
+| `gs_config.py` | App name and version, colors, sizes, layout defaults, field labels |
+| `gs_assets.py` | The logo embedded as PNG data |
+| `gs_core.py` | Profiles, packet parsing, `FlightModel`, `SessionLogger`, flight log loader (no GUI) |
 | `gs_links.py` | USB serial, UDP, simulator and Bluetooth links |
 | `gs_v2.py` | Model Rocket V2 Bluetooth protocol and OTA updates |
 | `lora_bridge/main.py` | Firmware for the Pico + RFM95W bridge |

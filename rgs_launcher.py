@@ -38,9 +38,9 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-LAUNCHER_VERSION = "1.2"
+LAUNCHER_VERSION = "1.3"
 DEFAULT_REPO = "https://github.com/DavidShapsis/Rocketry-Ground-Station"
-APP_MODULES = ("ground_station", "gs_core", "gs_links", "gs_v2", "gs_assets")
+APP_MODULES = ("ground_station",)   # plus every gs_* module
 ENTRY_FILE = "ground_station.py"
 USER_AGENT = "RocketGroundStation-updater/" + LAUNCHER_VERSION
 
@@ -606,7 +606,8 @@ def _purge(folder):
             continue
         mod = sys.modules.get(name)
         f = getattr(mod, "__file__", None) or ""
-        if name in APP_MODULES or (f and os.path.abspath(f).startswith(os.path.abspath(folder) + os.sep)):
+        if name in APP_MODULES or name.startswith("gs_") or \
+                (f and os.path.abspath(f).startswith(os.path.abspath(folder) + os.sep)):
             del sys.modules[name]
     while folder in sys.path:
         sys.path.remove(folder)

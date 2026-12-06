@@ -42,6 +42,10 @@ PALETTES = {
     },
 }
 
+READOUT_SIZES = {"Small": (24, 16), "Medium": (30, 20), "Large": (38, 24), "Extra large": (46, 28)}
+ARM_COLORS = {"Red": "#e5484d", "Orange": "#f76b15", "Purple": "#8e4ec6"}
+DISARM_COLORS = {"Blue": "#2f81f7", "Green": "#2da44e", "Gray": "#6e7781"}
+
 STATE_COLORS = {
     "PAD": "accent", "BOOST": "bad", "COAST": "warn", "APOGEE": "mark",
     "DESCENT": "accent", "LANDED": "good", "SAFE": "good", "ARMED": "bad",
@@ -393,6 +397,18 @@ class App(tk.Tk):
         self.left_var = tk.BooleanVar(value=self.layout["left"])
         self.right_var = tk.BooleanVar(value=self.layout["right"])
         self.vel_var = tk.BooleanVar(value=self.layout["vel"])
+        self.readout_var = tk.StringVar(value=self.settings.get("readout_size", "Medium"))
+        if self.readout_var.get() not in READOUT_SIZES:
+            self.readout_var.set("Medium")
+        self.arm_color_var = tk.StringVar(value=self.settings.get("arm_color", "Red"))
+        if self.arm_color_var.get() not in ARM_COLORS:
+            self.arm_color_var.set("Red")
+        self.disarm_color_var = tk.StringVar(value=self.settings.get("disarm_color", "Blue"))
+        if self.disarm_color_var.get() not in DISARM_COLORS:
+            self.disarm_color_var.set("Blue")
+        big, state = READOUT_SIZES[self.readout_var.get()]
+        self.fonts["big"] = (self.fonts["big"][0], big, "bold")
+        self.fonts["state"] = (self.fonts["state"][0], state, "bold")
         self.settings_win = None
         self.sounds = SoundPlayer()
         self._alerts = set()          # alerts already raised, so each one sounds once
@@ -411,6 +427,9 @@ class App(tk.Tk):
         self.apply_theme()
         self.dark_var.trace_add("write", self.set_dark)
         self.units_var.trace_add("write", self.set_units)
+        self.readout_var.trace_add("write", self.set_readout_size)
+        self.arm_color_var.trace_add("write", lambda *a: self.apply_theme())
+        self.disarm_color_var.trace_add("write", lambda *a: self.apply_theme())
         for var in (self.left_var, self.right_var, self.vel_var):
             var.trace_add("write", self.apply_layout)
         self._select_profile(self.settings.get("profile", "v3_lora"))
@@ -457,7 +476,9 @@ class App(tk.Tk):
         s.update(units=self.units, theme=self.theme, geometry=self.geometry(), layout=self.layout,
                  profile=self.profile["id"] if self.profile else None,
                  port=self.port_var.get().split(" - ")[0], sound=self.sound_var.get(),
-                 update_pass=self.pass_var.get(), window=self.window_var.get())
+                 update_pass=self.pass_var.get(), window=self.window_var.get(),
+                 readout_size=self.readout_var.get(), arm_color=self.arm_color_var.get(),
+                 disarm_color=self.disarm_color_var.get())
         try:
             with open(self.settings_path, "w", encoding="utf-8") as f:
                 json.dump(s, f, indent=2)
@@ -495,6 +516,10 @@ class App(tk.Tk):
                foreground=[("disabled", p["muted"])])
         st.configure("Accent.TButton", background=p["accent"], foreground="#ffffff")
         st.map("Accent.TButton", background=[("active", p["accent"])])
+        st.configure("Arm.TButton", background=ARM_COLORS[self.arm_color_var.get()], foreground="#ffffff")
+        st.map("Arm.TButton", background=[("active", ARM_COLORS[self.arm_color_var.get()])])
+        st.configure("Disarm.TButton", background=DISARM_COLORS[self.disarm_color_var.get()], foreground="#ffffff")
+        st.map("Disarm.TButton", background=[("active", DISARM_COLORS[self.disarm_color_var.get()])])
         st.configure("Danger.TButton", background=p["bad"], foreground="#ffffff")
         st.map("Danger.TButton", background=[("active", p["bad"])])
         st.configure("TCheckbutton", background=p["panel"], foreground=p["fg"])
@@ -539,6 +564,15 @@ class App(tk.Tk):
         self.theme = "night" if self.dark_var.get() else "day"
         self.pal = PALETTES[self.theme]
         self.apply_theme()
+
+    def set_readout_size(self, *_):
+        big, state = READOUT_SIZES.get(self.readout_var.get(), READOUT_SIZES["Medium"])
+        fam = self.fonts["big"][0]
+        self.fonts["big"] = (fam, big, "bold")
+        self.fonts["state"] = (fam, state, "bold")
+        for w in (self.alt_lbl, self.vel_lbl):
+            w.configure(font=self.fonts["big"])
+        self.state_lbl.configure(font=self.fonts["state"])
 
     def set_units(self, *_):
         self.units = self.units_var.get()
@@ -836,8 +870,8 @@ class App(tk.Tk):
         b("Status", lambda: self.v2("command", "S"), 0, 0)
         self.live_btn = b("Live: off", self.v2_toggle_live, 0, 2)
         b("Pad check", lambda: self.v2("pad_check"), 0, 4)
-        b("ARM", lambda: self.v2("arm"), 1, 0, 4, "Danger.TButton")
-        b("Disarm", lambda: self.v2("command", "D"), 1, 4, 2, "Accent.TButton")
+        b("ARM", lambda: self.v2("arm"), 1, 0, 4, "Arm.TButton")
+        b("Disarm", lambda: self.v2("command", "D"), 1, 4, 2, "Disarm.TButton")
         b("Lock", lambda: self.v2("command", "L"), 2, 0)
         b("Eject", self.v2_eject, 2, 2)
         b("Free", lambda: self.v2("command", "F"), 2, 4)
@@ -907,24 +941,24 @@ class App(tk.Tk):
         win = self.settings_win = tk.Toplevel(self)
         win.title("Settings")
         win.transient(self)
-        win.geometry("560x680")
+        win.geometry("560x700")
         win.minsize(480, 520)
         self.style(win, bg="panel")
         win.configure(bg=self.pal["panel"])
-        frm = ttk.Frame(win, padding=(18, 14))
+        frm = ttk.Frame(win, padding=(18, 10))
         frm.pack(fill="both", expand=True)
         frm.columnconfigure(1, weight=1)
 
         def section(row, title):
-            ttk.Separator(frm).grid(row=row, column=0, columnspan=3, sticky="ew", pady=(12, 8))
+            ttk.Separator(frm).grid(row=row, column=0, columnspan=3, sticky="ew", pady=(8, 4))
             ttk.Label(frm, text=title.upper(), style="Muted.TLabel", font=f["label"]).grid(
                 row=row + 1, column=0, columnspan=3, sticky="w", pady=(0, 4))
 
         def toggle_row(row, text, var):
-            ttk.Label(frm, text=text).grid(row=row, column=0, columnspan=2, sticky="w", pady=3)
+            ttk.Label(frm, text=text).grid(row=row, column=0, columnspan=2, sticky="w", pady=1)
             t = ToggleSwitch(frm, var, pal)
             self._custom.append(t)
-            t.grid(row=row, column=2, sticky="e", pady=3)
+            t.grid(row=row, column=2, sticky="e", pady=1)
 
         head = ttk.Frame(frm)
         head.grid(row=0, column=0, columnspan=3, sticky="ew")
@@ -939,9 +973,9 @@ class App(tk.Tk):
                   style="Muted.TLabel").pack(anchor="w")
 
         section(1, "Rocket")
-        ttk.Label(frm, text="Profile").grid(row=3, column=0, sticky="w", pady=3)
+        ttk.Label(frm, text="Profile").grid(row=3, column=0, sticky="w", pady=1)
         self.set_profile_cb = ttk.Combobox(frm, state="readonly", values=[p["name"] for p in self.profiles])
-        self.set_profile_cb.grid(row=3, column=1, columnspan=2, sticky="ew", pady=3)
+        self.set_profile_cb.grid(row=3, column=1, columnspan=2, sticky="ew", pady=1)
         self.set_profile_cb.set(self.profile["name"] if self.profile else "")
         self.set_profile_cb.bind("<<ComboboxSelected>>",
                                  lambda e: self._select_profile_name(self.set_profile_cb.get()))
@@ -950,14 +984,14 @@ class App(tk.Tk):
         self._refresh_settings_profile()
 
         section(5, "Display")
-        ttk.Label(frm, text="Units").grid(row=7, column=0, sticky="w", pady=3)
+        ttk.Label(frm, text="Units").grid(row=7, column=0, sticky="w", pady=1)
         ub = ttk.Frame(frm)
         ub.grid(row=7, column=2, sticky="e")
-        ttk.Radiobutton(ub, text="Metres", value="m", variable=self.units_var).pack(side="left", padx=(0, 8))
+        ttk.Radiobutton(ub, text="Meters", value="m", variable=self.units_var).pack(side="left", padx=(0, 8))
         ttk.Radiobutton(ub, text="Feet", value="ft", variable=self.units_var).pack(side="left")
-        ttk.Label(frm, text="Theme").grid(row=8, column=0, sticky="w", pady=3)
+        ttk.Label(frm, text="Theme").grid(row=8, column=0, sticky="w", pady=1)
         th = ttk.Frame(frm)
-        th.grid(row=8, column=2, sticky="e", pady=3)
+        th.grid(row=8, column=2, sticky="e", pady=1)
         lt = ttk.Label(th, text="Light", cursor="hand2")
         lt.pack(side="left", padx=(0, 6))
         lt.bind("<Button-1>", lambda e: self.dark_var.set(False))
@@ -971,26 +1005,37 @@ class App(tk.Tk):
         tsb = ttk.Frame(frm)
         tsb.grid(row=9, column=1, sticky="e", padx=(0, 10))
         ttk.Button(tsb, text="Test sounds", command=self.test_sounds).pack()
-        ttk.Label(frm, text="Graph time window").grid(row=10, column=0, columnspan=2, sticky="w", pady=3)
+        ttk.Label(frm, text="Graph time window").grid(row=10, column=0, columnspan=2, sticky="w", pady=1)
         ttk.Combobox(frm, textvariable=self.window_var, state="readonly", width=12,
-                     values=[w[0] for w in WINDOWS]).grid(row=10, column=2, sticky="e", pady=3)
+                     values=[w[0] for w in WINDOWS]).grid(row=10, column=2, sticky="e", pady=1)
 
-        section(11, "Layout")
-        toggle_row(13, "Telemetry panel (left)", self.left_var)
-        toggle_row(14, "Controls and log panel (right)", self.right_var)
-        toggle_row(15, "Velocity graph", self.vel_var)
+        def combo_row(row, text, var, values):
+            ttk.Label(frm, text=text).grid(row=row, column=0, columnspan=2, sticky="w", pady=1)
+            ttk.Combobox(frm, textvariable=var, state="readonly", width=12, values=values).grid(
+                row=row, column=2, sticky="e", pady=1)
+        combo_row(11, "Altitude / velocity text size", self.readout_var, list(READOUT_SIZES))
+        combo_row(12, "ARM button color (V2)", self.arm_color_var, list(ARM_COLORS))
+        combo_row(13, "Disarm button color (V2)", self.disarm_color_var, list(DISARM_COLORS))
+
+        section(14, "Layout")
+        toggle_row(16, "Telemetry panel (left)", self.left_var)
+        toggle_row(17, "Controls and log panel (right)", self.right_var)
+        toggle_row(18, "Velocity graph", self.vel_var)
         ttk.Label(frm, text="Drag the gaps between panels to resize them.", style="Muted.TLabel").grid(
-            row=16, column=0, columnspan=2, sticky="w", pady=3)
-        ttk.Button(frm, text="Reset layout", command=self.reset_layout).grid(row=16, column=2, sticky="e", pady=3)
+            row=19, column=0, columnspan=2, sticky="w", pady=1)
+        ttk.Button(frm, text="Reset layout", command=self.reset_layout).grid(row=19, column=2, sticky="e", pady=1)
 
-        section(17, "Updates and files")
+        section(20, "Updates and files")
         ub2 = ttk.Frame(frm)
-        ub2.grid(row=19, column=0, columnspan=3, sticky="ew")
+        ub2.grid(row=22, column=0, columnspan=3, sticky="ew")
         ttk.Button(ub2, text="Update from repo...", style="Accent.TButton",
                    command=self.open_updater).pack(side="left")
         ttk.Button(ub2, text="Open logs folder", command=self.open_logs_folder).pack(side="left", padx=6)
 
-        ttk.Button(frm, text="Close", command=win.destroy).grid(row=20, column=2, sticky="e", pady=(18, 0))
+        ttk.Button(frm, text="Close", command=win.destroy).grid(row=23, column=2, sticky="e", pady=(10, 0))
+        win.update_idletasks()
+        h = min(frm.winfo_reqheight() + 4, self.winfo_screenheight() - 80)
+        win.geometry("560x{}".format(h))
 
     def test_sounds(self):
         if sys.platform != "win32":
@@ -1384,8 +1429,14 @@ class App(tk.Tk):
         lt = m.latest
         st = (lt.get("state") or "").strip()
         if st:
-            key = STATE_COLORS.get(st.split()[0], "accent")
-            self.state_lbl.configure(text=st, bg=p[key], fg="#ffffff")
+            word = st.split()[0]
+            if word == "ARMED":
+                color = ARM_COLORS[self.arm_color_var.get()]
+            elif word == "SAFE":
+                color = DISARM_COLORS[self.disarm_color_var.get()]
+            else:
+                color = p[STATE_COLORS.get(word, "accent")]
+            self.state_lbl.configure(text=st, bg=color, fg="#ffffff")
         else:
             self.state_lbl.configure(text="NO DATA", bg=p["panel2"], fg=p["muted"])
         u = self.units

@@ -1,17 +1,23 @@
-"""Draws the Rocket Ground Station logo (assets/logo_*.png and assets/logo.ico).
-Run with Pillow installed: python tools/make_logo.py  (only needed to change the logo)."""
+"""Draws the Rocket Ground Station logo: a big rocket top-left, a laptop
+ground station bottom-right. Writes assets/logo_*.png, assets/logo.ico and
+gs_assets.py (embedded copy). Needs Pillow: python tools/make_logo.py"""
+import base64
 import math
 import os
 
 from PIL import Image, ImageDraw, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(os.path.dirname(HERE), "assets")
+ROOT = os.path.dirname(HERE)
+OUT = os.path.join(ROOT, "assets")
 S = 4096                     # draw big, then downsample for smooth edges
 
-
-def lerp(a, b, t):
-    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(len(a)))
+WHITE = (244, 247, 250, 255)
+ORANGE = (255, 122, 47, 255)
+FLAME = (255, 178, 46, 255)
+FLAME_IN = (255, 238, 170, 255)
+BLUE = (78, 161, 255, 255)
+NAVY = (20, 34, 62, 255)
 
 
 def rounded_mask(size, radius):
@@ -21,118 +27,81 @@ def rounded_mask(size, radius):
 
 
 def background():
-    top, bottom = (30, 52, 92), (8, 14, 28)
+    top, bottom = (34, 58, 102), (9, 16, 32)
     bg = Image.new("RGBA", (S, S))
     d = ImageDraw.Draw(bg)
     for y in range(S):
-        d.line([(0, y), (S, y)], fill=lerp(top, bottom, y / S) + (255,))
-    # soft glow behind the rocket
+        t = y / S
+        d.line([(0, y), (S, y)], fill=tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3)) + (255,))
     glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glow)
-    cx, cy, r = int(S * 0.64), int(S * 0.38), int(S * 0.34)
-    gd.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(78, 161, 255, 70))
-    glow = glow.filter(ImageFilter.GaussianBlur(S * 0.08))
-    bg = Image.alpha_composite(bg, glow)
-    # a few stars
-    d = ImageDraw.Draw(bg)
-    for fx, fy, fr in ((0.16, 0.18, 0.010), (0.30, 0.10, 0.007), (0.14, 0.60, 0.008),
-                       (0.12, 0.42, 0.006), (0.46, 0.22, 0.005), (0.90, 0.12, 0.006)):
-        x, y, r = fx * S, fy * S, fr * S
-        d.ellipse([x - r, y - r, x + r, y + r], fill=(220, 235, 255, 200))
-    out = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    out.paste(bg, (0, 0), rounded_mask(S, int(S * 0.22)))
-    return out
+    r = int(S * 0.36)
+    cx, cy = int(S * 0.40), int(S * 0.38)
+    ImageDraw.Draw(glow).ellipse([cx - r, cy - r, cx + r, cy + r], fill=(78, 161, 255, 60))
+    return Image.alpha_composite(bg, glow.filter(ImageFilter.GaussianBlur(S * 0.08)))
 
 
 def rocket_layer():
-    """Rocket pointing straight up, centred, then rotated to point up-right."""
+    """Drawn pointing straight up, then rotated 45 degrees and moved top-left."""
     L = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     d = ImageDraw.Draw(L)
     cx = S / 2
-    w = S * 0.135                      # body width
-    top, nose_end, tail = S * 0.20, S * 0.36, S * 0.70
-    white, orange, blue = (242, 245, 248, 255), (255, 122, 47, 255), (78, 161, 255, 255)
+    w = S * 0.19
+    top, nose_end, tail = S * 0.14, S * 0.34, S * 0.74
     # flame
-    fl = [(cx - w * 0.36, tail), (cx + w * 0.36, tail), (cx + w * 0.22, tail + S * 0.10),
-          (cx, tail + S * 0.20), (cx - w * 0.22, tail + S * 0.10)]
-    d.polygon(fl, fill=(255, 170, 40, 255))
-    fl2 = [(cx - w * 0.2, tail), (cx + w * 0.2, tail), (cx + w * 0.1, tail + S * 0.07),
-           (cx, tail + S * 0.12), (cx - w * 0.1, tail + S * 0.07)]
-    d.polygon(fl2, fill=(255, 238, 170, 255))
+    d.polygon([(cx - w * 0.38, tail), (cx + w * 0.38, tail), (cx + w * 0.24, tail + S * 0.08),
+               (cx, tail + S * 0.17), (cx - w * 0.24, tail + S * 0.08)], fill=FLAME)
+    d.polygon([(cx - w * 0.2, tail), (cx + w * 0.2, tail), (cx + w * 0.1, tail + S * 0.05),
+               (cx, tail + S * 0.10), (cx - w * 0.1, tail + S * 0.05)], fill=FLAME_IN)
     # fins
-    d.polygon([(cx - w / 2, tail - S * 0.13), (cx - w * 1.25, tail + S * 0.04),
-               (cx - w * 1.2, tail + S * 0.07), (cx - w / 2, tail)], fill=orange)
-    d.polygon([(cx + w / 2, tail - S * 0.13), (cx + w * 1.25, tail + S * 0.04),
-               (cx + w * 1.2, tail + S * 0.07), (cx + w / 2, tail)], fill=orange)
-    # body and nose (ogive from a curve of points)
+    for sgn in (-1, 1):
+        d.polygon([(cx + sgn * w / 2, tail - S * 0.16), (cx + sgn * w * 1.15, tail + S * 0.02),
+                   (cx + sgn * w * 1.15, tail + S * 0.06), (cx + sgn * w / 2, tail)], fill=ORANGE)
+    # body with an ogive nose
     nose = []
     for i in range(41):
         t = i / 40.0
-        y = top + (nose_end - top) * t
-        half = (w / 2) * math.sin(t * math.pi / 2) ** 0.8
-        nose.append((cx + half, y))
-    body = nose + [(cx + w / 2, tail), (cx - w / 2, tail)] + [(2 * cx - x, y) for x, y in reversed(nose)]
-    d.polygon(body, fill=white)
-    # nose tip and band
-    tip = [p for p in nose if p[1] <= top + (nose_end - top) * 0.35]
-    d.polygon(tip + [(2 * cx - x, y) for x, y in reversed(tip)], fill=orange)
-    d.rectangle([cx - w / 2, tail - S * 0.045, cx + w / 2, tail - S * 0.02], fill=orange)
+        nose.append((cx + (w / 2) * math.sin(t * math.pi / 2) ** 0.8, top + (nose_end - top) * t))
+    d.polygon(nose + [(cx + w / 2, tail), (cx - w / 2, tail)] + [(2 * cx - x, y) for x, y in reversed(nose)],
+              fill=WHITE)
+    tip = [p for p in nose if p[1] <= top + (nose_end - top) * 0.4]
+    d.polygon(tip + [(2 * cx - x, y) for x, y in reversed(tip)], fill=ORANGE)
+    d.rectangle([cx - w / 2, tail - S * 0.05, cx + w / 2, tail - S * 0.02], fill=ORANGE)
     # window
-    r = w * 0.26
-    wy = nose_end + S * 0.06
-    d.ellipse([cx - r * 1.25, wy - r * 1.25, cx + r * 1.25, wy + r * 1.25], fill=(40, 60, 95, 255))
-    d.ellipse([cx - r, wy - r, cx + r, wy + r], fill=blue)
-    d.ellipse([cx - r * 0.35, wy - r * 0.6, cx + r * 0.05, wy - r * 0.2], fill=(200, 228, 255, 255))
-    # rotate to point up-right, move toward the top right corner
-    L = L.rotate(-40, resample=Image.BICUBIC, center=(cx, S * 0.45))
-    shifted = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    shifted.paste(L, (int(S * 0.05), int(-S * 0.04)), L)
-    return shifted
+    r = w * 0.27
+    wy = nose_end + S * 0.08
+    d.ellipse([cx - r * 1.3, wy - r * 1.3, cx + r * 1.3, wy + r * 1.3], fill=NAVY)
+    d.ellipse([cx - r, wy - r, cx + r, wy + r], fill=BLUE)
+    L = L.rotate(-45, resample=Image.BICUBIC, center=(cx, S * 0.45))
+    out = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    out.paste(L, (int(-S * 0.055), int(-S * 0.035)), L)
+    return out
 
 
-def station_layer():
-    """Ground station dish in the bottom-right, facing the rocket, with signal arcs."""
+def laptop_layer():
     L = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     d = ImageDraw.Draw(L)
-    blue = (78, 161, 255, 255)
-    white = (230, 238, 246, 255)
-    fx, fy = S * 0.77, S * 0.79               # dish centre
-    # stand
-    d.polygon([(fx - S * 0.02, fy + S * 0.02), (fx + S * 0.02, fy + S * 0.02),
-               (fx + S * 0.07, fy + S * 0.15), (fx - S * 0.07, fy + S * 0.15)], fill=white)
-    # dish: a chord of a circle, opening toward the upper right
-    r = S * 0.12
-    box = [fx - r, fy - r, fx + r, fy + r]
-    d.chord(box, start=-45, end=135, fill=white)      # flat side faces up-left
-    # feed arm and feed
-    ang = math.radians(-135)
-    ex, ey = fx + math.cos(ang) * r * 0.95, fy + math.sin(ang) * r * 0.95
-    d.line([(fx, fy), (ex, ey)], fill=white, width=int(S * 0.018))
-    d.ellipse([ex - S * 0.02, ey - S * 0.02, ex + S * 0.02, ey + S * 0.02], fill=blue)
-    # signal arcs
-    for k, rr in enumerate((0.07, 0.12, 0.17)):
+    x0, y0, x1, y1 = S * 0.56, S * 0.60, S * 0.90, S * 0.81      # screen
+    d.rounded_rectangle([x0, y0, x1, y1], radius=S * 0.025, fill=WHITE)
+    m = S * 0.022
+    d.rounded_rectangle([x0 + m, y0 + m, x1 - m, y1 - m], radius=S * 0.012, fill=NAVY)
+    # altitude curve on the screen
+    pts = []
+    for i in range(41):
+        t = i / 40.0
+        pts.append((x0 + m * 2 + (x1 - x0 - m * 4) * t, y1 - m * 2 - (y1 - y0 - m * 4) * math.sin(t * math.pi) * 0.85))
+    d.line(pts, fill=BLUE, width=int(S * 0.022), joint="curve")
+    # base
+    d.polygon([(x0 - S * 0.05, y1 + S * 0.008), (x1 + S * 0.05, y1 + S * 0.008),
+               (x1 + S * 0.03, y1 + S * 0.05), (x0 - S * 0.03, y1 + S * 0.05)], fill=WHITE)
+    # signal arcs above the laptop, toward the rocket
+    cx, cy = (x0 + x1) / 2 - S * 0.04, y0 - S * 0.015
+    for k, rr in enumerate((0.06, 0.11)):
         R = S * rr
-        d.arc([ex - R, ey - R, ex + R, ey + R], start=-165, end=-105, fill=blue,
-              width=int(S * (0.026 - k * 0.004)))
+        d.arc([cx - R, cy - R, cx + R, cy + R], start=-150, end=-100, fill=BLUE, width=int(S * (0.026 - k * 0.004)))
     return L
 
 
-def main():
-    os.makedirs(OUT, exist_ok=True)
-    img = background()
-    img = Image.alpha_composite(img, station_layer())
-    img = Image.alpha_composite(img, rocket_layer())
-    mask = rounded_mask(S, int(S * 0.22))
-    final = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    final.paste(img, (0, 0), mask)
-    big = final.resize((1024, 1024), Image.LANCZOS)
-    big.save(os.path.join(OUT, "logo_1024.png"))
-    for n in (16, 24, 32, 48, 64, 128, 256):
-        big.resize((n, n), Image.LANCZOS).save(os.path.join(OUT, "logo_{}.png".format(n)))
-    big.resize((256, 256), Image.LANCZOS).save(
-        os.path.join(OUT, "logo.ico"), sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
-    # embedded copy for code-only updates
-    import base64
+def write_embedded():
     lines = ['"""App logo as embedded PNG data (generated by tools/make_logo.py).',
              'Lets the logo show even when only .py files were updated."""', "", "LOGO_PNG = {"]
     for n in (16, 32, 48, 64, 256):
@@ -142,8 +111,23 @@ def main():
             lines.append('        "{}"'.format(b[i:i + 96]))
         lines.append("    ),")
     lines.append("}")
-    with open(os.path.join(os.path.dirname(OUT), "gs_assets.py"), "w") as f:
+    with open(os.path.join(ROOT, "gs_assets.py"), "w") as f:
         f.write("\n".join(lines) + "\n")
+
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    img = Image.alpha_composite(background(), laptop_layer())
+    img = Image.alpha_composite(img, rocket_layer())
+    final = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    final.paste(img, (0, 0), rounded_mask(S, int(S * 0.22)))
+    big = final.resize((1024, 1024), Image.LANCZOS)
+    big.save(os.path.join(OUT, "logo_1024.png"))
+    for n in (16, 24, 32, 48, 64, 128, 256):
+        big.resize((n, n), Image.LANCZOS).save(os.path.join(OUT, "logo_{}.png".format(n)))
+    big.resize((256, 256), Image.LANCZOS).save(
+        os.path.join(OUT, "logo.ico"), sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+    write_embedded()
     print("wrote", OUT, "and gs_assets.py")
 
 

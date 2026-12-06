@@ -39,6 +39,7 @@ import urllib.request
 import zipfile
 
 LAUNCHER_VERSION = "1.1"
+DEFAULT_REPO = "https://github.com/DavidShapsis/Rocketry-Ground-Station"
 APP_MODULES = ("ground_station", "gs_core", "gs_links", "gs_v2")
 ENTRY_FILE = "ground_station.py"
 USER_AGENT = "RocketGroundStation-updater/" + LAUNCHER_VERSION
@@ -405,7 +406,7 @@ def open_update_window(parent=None, on_restart=None):
     frm.columnconfigure(1, weight=1)
 
     ttk.Label(frm, text="Repo link").grid(row=0, column=0, sticky="w", pady=3)
-    link_var = tk.StringVar(value=st.get("repo_link", ""))
+    link_var = tk.StringVar(value=st.get("repo_link") or DEFAULT_REPO)
     link_ent = ttk.Entry(frm, textvariable=link_var)
     link_ent.grid(row=0, column=1, columnspan=3, sticky="ew", pady=3)
     ttk.Label(frm, text="Branch (optional)").grid(row=1, column=0, sticky="w", pady=3)

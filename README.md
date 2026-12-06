@@ -38,7 +38,7 @@ Windows SmartScreen may warn the first time because the .exe is not code-signed:
 
 ### Update from repo
 
-Press **Update...** (top right). Paste the repo link once; it is remembered.
+Press **Update...** (top right). The link starts as https://github.com/DavidShapsis/Rocketry-Ground-Station; change it if the code moves, and the new link is remembered.
 
 * **Check** shows the latest commit on GitHub.
 * **Fetch and install** downloads the repo, finds the folder with `ground_station.py`, checks every file compiles and that everything it imports is inside the .exe, asks you to confirm, installs it, and offers a restart.

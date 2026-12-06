@@ -14,7 +14,7 @@ import sys
 import PyInstaller.__main__
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-APP_FILES = ["ground_station.py", "gs_core.py", "gs_links.py", "gs_v2.py"]
+APP_FILES = ["ground_station.py", "gs_core.py", "gs_links.py", "gs_v2.py", "gs_assets.py"]
 
 os.chdir(HERE)
 args = [

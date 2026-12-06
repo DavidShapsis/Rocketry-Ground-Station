@@ -425,13 +425,20 @@ class App(tk.Tk):
     # ------------------------------------------------------------------ settings
     def _load_icons(self):
         icons = {}
+        try:
+            import gs_assets
+            embedded = gs_assets.LOGO_PNG
+        except Exception:
+            embedded = {}
         for n in (16, 32, 48, 64, 256):
             path = os.path.join(ASSETS, "logo_{}.png".format(n))
-            if os.path.isfile(path):
-                try:
+            try:
+                if os.path.isfile(path):
                     icons[n] = tk.PhotoImage(master=self, file=path)
-                except tk.TclError:
-                    pass
+                elif n in embedded:
+                    icons[n] = tk.PhotoImage(master=self, data=embedded[n])
+            except tk.TclError:
+                pass
         return icons
 
     def _load_settings(self):
@@ -556,14 +563,6 @@ class App(tk.Tk):
         # right-hand items are packed first so they never get squeezed off screen
         ttk.Button(top, text="Settings", command=self.open_settings).pack(side="right", padx=(6, 0))
         ttk.Button(top, text="Update", command=self.open_updater).pack(side="right", padx=(6, 0))
-        dark_lbl = ttk.Label(top, text="Dark")
-        dark_lbl.pack(side="right", padx=(4, 8))
-        custom(ToggleSwitch(top, self.dark_var, pal)).pack(side="right")
-        dark_lbl.bind("<Button-1>", lambda e: self.dark_var.set(not self.dark_var.get()))
-        snd_lbl = ttk.Label(top, text="Sound")
-        snd_lbl.pack(side="right", padx=(4, 14))
-        custom(ToggleSwitch(top, self.sound_var, pal)).pack(side="right")
-        snd_lbl.bind("<Button-1>", lambda e: self.sound_var.set(not self.sound_var.get()))
 
         if self.icons.get(32):
             self.style(tk.Label(top, image=self.icons[32], bd=0), bg="panel").pack(side="left", padx=(0, 8))
@@ -854,10 +853,11 @@ class App(tk.Tk):
         b("Set", lambda: self.v2_param("O", self.timeout_var, 1, 120, "timeout"), 5, 4)
         self.v2_info_lbl = ttk.Label(p, text="Servo: ?  |  Loop ?  Baro ?  IMU ?", style="Muted.TLabel")
         self.v2_info_lbl.grid(row=6, column=0, columnspan=6, sticky="w", padx=2, pady=(2, 2))
-        ttk.Label(p, text="Update passcode").grid(row=7, column=0, columnspan=3, sticky="w", padx=2)
+        ttk.Label(p, text="Update passcode").grid(row=7, column=0, columnspan=6, sticky="w", padx=2,
+                                                  pady=(4, 0))
         self.pass_var = tk.StringVar(value=self.settings.get("update_pass", "changeme123"))
         pe = ttk.Entry(p, textvariable=self.pass_var, show="*", width=10)
-        pe.grid(row=7, column=3, columnspan=2, sticky="ew", padx=2)
+        pe.grid(row=8, column=0, columnspan=5, sticky="ew", padx=2)
 
         def toggle_pass():
             hidden = pe.cget("show") == "*"
@@ -865,9 +865,9 @@ class App(tk.Tk):
             eye.set_kind("eye_off" if hidden else "eye")
         eye = IconButton(p, "eye", lambda: self.pal, toggle_pass)
         self._custom.append(eye)
-        eye.grid(row=7, column=5, sticky="w", padx=2)
-        b("Update files...", self.v2_update, 8, 0, 3)
-        b("Rollback", lambda: self.v2("rollback"), 8, 3, 3)
+        eye.grid(row=8, column=5, sticky="w", padx=2)
+        b("Update files...", self.v2_update, 9, 0, 3)
+        b("Rollback", lambda: self.v2("rollback"), 9, 3, 3)
 
     def _build_bridge_panel(self):
         p = self.bridge_panel = ttk.LabelFrame(self.ctx, text="LoRa bridge", padding=6)
@@ -955,8 +955,19 @@ class App(tk.Tk):
         ub.grid(row=7, column=2, sticky="e")
         ttk.Radiobutton(ub, text="Metres", value="m", variable=self.units_var).pack(side="left", padx=(0, 8))
         ttk.Radiobutton(ub, text="Feet", value="ft", variable=self.units_var).pack(side="left")
-        toggle_row(8, "Dark mode", self.dark_var)
-        toggle_row(9, "Sounds (arming, pad check, alarms)", self.sound_var)
+        ttk.Label(frm, text="Theme").grid(row=8, column=0, sticky="w", pady=3)
+        th = ttk.Frame(frm)
+        th.grid(row=8, column=2, sticky="e", pady=3)
+        lt = ttk.Label(th, text="Light", cursor="hand2")
+        lt.pack(side="left", padx=(0, 6))
+        lt.bind("<Button-1>", lambda e: self.dark_var.set(False))
+        sw = ToggleSwitch(th, self.dark_var, pal)
+        self._custom.append(sw)
+        sw.pack(side="left")
+        dk = ttk.Label(th, text="Dark", cursor="hand2")
+        dk.pack(side="left", padx=(6, 0))
+        dk.bind("<Button-1>", lambda e: self.dark_var.set(True))
+        toggle_row(9, "Sound (arming, pad check, alarms)", self.sound_var)
         tsb = ttk.Frame(frm)
         tsb.grid(row=9, column=1, sticky="e", padx=(0, 10))
         ttk.Button(tsb, text="Test sounds", command=self.test_sounds).pack()

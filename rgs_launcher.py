@@ -40,7 +40,7 @@ import zipfile
 
 LAUNCHER_VERSION = "1.2"
 DEFAULT_REPO = "https://github.com/DavidShapsis/Rocketry-Ground-Station"
-APP_MODULES = ("ground_station", "gs_core", "gs_links", "gs_v2")
+APP_MODULES = ("ground_station", "gs_core", "gs_links", "gs_v2", "gs_assets")
 ENTRY_FILE = "ground_station.py"
 USER_AGENT = "RocketGroundStation-updater/" + LAUNCHER_VERSION
 
@@ -639,7 +639,12 @@ def _show_error(title, text):
 def _restart():
     args = [a for a in sys.argv[1:] if a not in ("--update", "--builtin")]
     cmd = [sys.executable] + args if FROZEN else [sys.executable, os.path.abspath(__file__)] + args
-    kw = {}
+    # PyInstaller 6.9+: a relaunched copy of a onefile .exe must unpack its own
+    # files; otherwise it reuses this process's _MEI folder, which is deleted
+    # as this process exits ("No such file ... _MEI...").
+    env = dict(os.environ)
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    kw = {"env": env}
     if sys.platform == "win32":
         kw["creationflags"] = 0x00000008 | 0x00000200   # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     subprocess.Popen(cmd, cwd=APP_DIR, close_fds=True, **kw)

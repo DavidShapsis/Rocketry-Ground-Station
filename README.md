@@ -8,12 +8,14 @@ One Windows program for every rocket:
 | Model Rocket V2 (Pico W Bluetooth) | V2 rocket Pico W | The laptop's own Bluetooth (BLE), straight to the rocket |
 | Generic LoRa bridge | Future rockets | Same bridge, any address, JSON / key=value / CSV |
 | Generic USB serial | Any board on a USB cable | Text lines, JSON / key=value |
-| Wi-Fi UDP | Future Pi Zero or ESP32 telemetry | UDP port 5005 |
+| Wi-Fi UDP | Future Pi Zero or ESP32 telemetry | UDP port 5005 (changeable in Settings) |
 | Simulator | None | Fake V3 flight for testing the screen |
 
 What it shows: flight state, altitude AGL, max altitude, vertical velocity (estimated from altitude when the rocket does not send one), flight timer, battery, LoRa RSSI/SNR, packet rate, time since the last packet, live altitude and velocity graphs with event markers, an event log, the raw packets, and every field the rocket sends. Every session is saved to `logs\` as a CSV (written line by line, so a crash or a dead battery loses nothing) plus an event text file. **Open flight log** plots a saved file: a V3 `flight_NNN.csv` from the SD card, a V2 `flight_log_N.txt`, or a session log from this program.
 
-**Screen layout:** the left (telemetry) and right (controls and log) panels close with the small arrow in their header and reopen from the strip left on the edge of the window. Drag the gaps between panels, or between the two graphs, to resize. The Velocity graph switch hides the second graph. The menu (three lines, top left) opens **Update from repo**, **Settings** and **Paths and info** (current session log, logs folder, app folder, which code is running). **Settings** has pages for the profile, altitude units (meters, feet or miles), velocity units (m/s, ft/s or mph), the Light/Dark theme slider, sounds, altitude/velocity text size, V2 ARM and Disarm button colors, panel switches, **Reset layout**, Update from repo and the logs folder. The layout is remembered.
+**Top bar:** the blue text next to the title is the profile (which rocket and how to talk to it); click it to change it. **Port** is the USB device on the laptop to read from (for V3, the bridge Pico); **Refresh** rescans the ports. Then press **Connect**. The dot and text next to Connect show the link status.
+
+**Screen layout:** the left (telemetry) and right (controls and log) panels close with the small arrow in their header and reopen from the strip left on the edge of the window. Drag the gaps between panels, or between the two graphs, to resize. The Velocity graph switch hides the second graph. The **Clear** button beside the Events / Raw / All fields tabs clears the tab you are looking at (the log files on disk are kept). The menu (three lines, top left) opens **Update from repo**, **Settings**, **Paths and info** (current session log, logs folder, app folder, which code is running), **Open flight log** and **Open logs folder**. **Settings** has pages for the profile (plus any setting that profile needs, such as the V2 Bluetooth name or the UDP port), altitude units (meters, feet or miles), velocity units (m/s, ft/s or mph), the Light/Dark theme slider, sounds, altitude/velocity text size, V2 ARM and Disarm button colors, panel switches, **Reset layout**, Update from repo and the logs folder. The layout is remembered.
 
 **Fullscreen:** the button at the top right fills the whole screen and hides the title bar and taskbar; click it again (or press Esc or F11) to go back.
 
@@ -93,7 +95,7 @@ Radio settings in the bridge match `Code/Pico/main.py` in Model Rocket V3: 915.0
 
 ### Use
 
-Plug the bridge into the laptop, pick **Model Rocket V3 (LoRa via USB bridge)**, pick the COM port (the Pico is marked `[Pico]`), press **Connect**. The bridge status line shows the heartbeat. When the rocket boots you get `BOOT_COMPLETE` with its battery, then packets at about 2 Hz on the pad and in flight, plus one right away on every event.
+Plug the bridge into the laptop, click the profile (blue text in the top bar) and pick **Model Rocket V3 (LoRa via USB bridge)**, pick the COM port (the Pico is marked `[Pico]`), press **Connect**. The bridge status line shows the heartbeat. When the rocket boots you get `BOOT_COMPLETE` with its battery, then packets at about 2 Hz on the pad and in flight, plus one right away on every event.
 
 If the bridge is unplugged it reconnects by itself when plugged back in.
 
@@ -101,8 +103,9 @@ If the bridge is unplugged it reconnects by itself when plugged back in.
 
 ## 3. Model Rocket V2 (Bluetooth)
 
-The program replaces the Ground Pico W: it talks to the rocket's `rocketv2` BLE service with the same commands and safety checks as `Ground Pico/main.py`.
+The program replaces the Ground Pico W: it talks to the rocket's BLE service (named `rocketv2` by default) with the same commands and safety checks as `Ground Pico/main.py`.
 
+* Pick **Model Rocket V2 (Pico W Bluetooth)** as the profile. **Settings > Rocket > Rocket hostname (Bluetooth name)** sets the name the app looks for (default `rocketv2`); change it if the rocket advertises another name. The Port box is not used for V2.
 * **Turn off or unplug the Ground Pico W** first. The rocket accepts one Bluetooth connection at a time.
 * The laptop needs Bluetooth 4.0 or newer with Bluetooth Low Energy. If it has none, any Windows-compatible USB Bluetooth 4.0+ adapter works.
 * Range is pad range. V2 has no in-flight radio downlink; use it to check, arm and update on the pad, then **Open flight log** on the file from the rocket afterwards.
@@ -167,7 +170,7 @@ The bridge also accepts `TX <address> <text>` from the uplink box, so a future r
 | `lora_bridge/main.py` | Firmware for the Pico + RFM95W bridge |
 | `profiles/` | Extra rocket profiles (JSON) |
 | `logs/` | Created on first connect: one CSV and one events file per session |
-| `settings.json` | Created on exit: last profile, port, units, theme, window |
+| `settings.json` | Created on exit: last profile, port, units, theme, window, profile settings (Bluetooth name, UDP port) |
 | `build_exe.py`, `build_exe.bat` | Build the .exe with PyInstaller |
 | `assets/` | App logo (window, taskbar and .exe icon) |
 | `tools/make_logo.py` | Draws the logo (needs Pillow; only to change it) |

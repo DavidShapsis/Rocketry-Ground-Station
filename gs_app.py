@@ -21,7 +21,7 @@ import gs_core
 from gs_core import FlightModel, SessionLogger, load_profiles
 from gs_links import BleV2Link, SerialLink, SimLink, UdpLink, list_serial_ports
 from gs_config import (APP_NAME, VERSION, PALETTES, READOUT_SIZES, ARM_COLORS, DISARM_COLORS,
-                       DEFAULT_LAYOUT, ASSETS, ui_font, mono_font)
+                       DEFAULT_LAYOUT, ASSETS, ALT_UNITS, VEL_UNITS, ui_font, mono_font)
 from gs_sound import SoundPlayer
 from gs_ui_layout import LayoutMixin
 from gs_ui_controls import ControlsMixin
@@ -47,6 +47,11 @@ class App(LayoutMixin, ControlsMixin, SettingsMixin, TelemetryMixin, AlertsMixin
         self.profile = None
         self.file_view = None
         self.units = self.settings.get("units", "m")
+        if self.units not in ALT_UNITS:
+            self.units = "m"
+        self.vel_units = self.settings.get("vel_units", "ft/s" if self.units == "ft" else "m/s")
+        if self.vel_units not in VEL_UNITS:
+            self.vel_units = "m/s"
         self.theme = self.settings.get("theme", "night")
         self.pal = PALETTES[self.theme]
         self._styled = []
@@ -69,6 +74,7 @@ class App(LayoutMixin, ControlsMixin, SettingsMixin, TelemetryMixin, AlertsMixin
         self.dark_var = tk.BooleanVar(value=self.theme == "night")
         self.sound_var = tk.BooleanVar(value=self.settings.get("sound", True))
         self.units_var = tk.StringVar(value=self.units)
+        self.vel_units_var = tk.StringVar(value=self.vel_units)
         self.layout = dict(DEFAULT_LAYOUT)
         try:   # 1.333 = 96 dpi; Windows 125% / 150% scaling raises it
             self.ui_scale = max(1.0, float(self.tk.call("tk", "scaling")) / 1.3333)
@@ -110,6 +116,7 @@ class App(LayoutMixin, ControlsMixin, SettingsMixin, TelemetryMixin, AlertsMixin
         self.apply_theme()
         self.dark_var.trace_add("write", self.set_dark)
         self.units_var.trace_add("write", self.set_units)
+        self.vel_units_var.trace_add("write", self.set_units)
         self.readout_var.trace_add("write", self.set_readout_size)
         self.arm_color_var.trace_add("write", lambda *a: self.apply_theme())
         self.disarm_color_var.trace_add("write", lambda *a: self.apply_theme())
@@ -155,7 +162,7 @@ class App(LayoutMixin, ControlsMixin, SettingsMixin, TelemetryMixin, AlertsMixin
             self._capture_layout()
         except tk.TclError:
             pass
-        s.update(units=self.units, theme=self.theme, geometry=self.geometry(), layout=self.layout,
+        s.update(units=self.units, vel_units=self.vel_units, theme=self.theme, geometry=self.geometry(), layout=self.layout,
                  profile=self.profile["id"] if self.profile else None,
                  port=self.port_var.get().split(" - ")[0], sound=self.sound_var.get(),
                  update_pass=self.pass_var.get(), window=self.window_var.get(),
@@ -260,6 +267,7 @@ class App(LayoutMixin, ControlsMixin, SettingsMixin, TelemetryMixin, AlertsMixin
 
     def set_units(self, *_):
         self.units = self.units_var.get()
+        self.vel_units = self.vel_units_var.get()
         if self.file_view is not None and self._view_text:
             self.view_lbl.configure(text=self._view_text())
         self._update_readouts()

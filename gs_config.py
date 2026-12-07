@@ -7,7 +7,7 @@ import tkinter.font as tkfont
 
 APP_NAME = "Rocket Ground Station"
 
-VERSION = "1.4"
+VERSION = "1.5"
 
 PALETTES = {
     "night": {
@@ -74,6 +74,12 @@ def mono_font():
             return f
     return "TkFixedFont"
 
+
+
+# display units: factor from SI (m, m/s) and decimals shown in the big readouts
+M_PER_MILE = 1609.344   # exact
+ALT_UNITS = {"m": (1.0, 1), "ft": (3.28084, 1), "mi": (1.0 / M_PER_MILE, 3)}
+VEL_UNITS = {"m/s": (1.0, 1), "ft/s": (3.28084, 1), "mph": (3600.0 / M_PER_MILE, 1)}
 
 
 def nice_step(span, target=5):

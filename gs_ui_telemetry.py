@@ -6,8 +6,9 @@ import queue
 import time
 from tkinter import filedialog, messagebox, simpledialog
 
-from gs_core import FT_PER_M, load_flight_log, parse_text
-from gs_config import APP_NAME, ARM_COLORS, DISARM_COLORS, STATE_COLORS, WINDOWS, FIELD_LABELS, FIELD_ORDER
+from gs_core import load_flight_log, parse_text
+from gs_config import (APP_NAME, ARM_COLORS, DISARM_COLORS, STATE_COLORS, WINDOWS, FIELD_LABELS, FIELD_ORDER,
+                       ALT_UNITS, VEL_UNITS)
 from gs_sound import EVENT_SOUNDS
 
 
@@ -38,8 +39,8 @@ class TelemetryMixin:
         peak = max(data["alt"])
         t_peak = data["t"][data["alt"].index(peak)]
         name = os.path.basename(path)
-        self._view_text = lambda: "{}: max {:.1f} {} @ {:.1f} s".format(
-            name, peak * (FT_PER_M if self.units == "ft" else 1.0), self.units, t_peak)
+        self._view_text = lambda: "{}: max {} {} @ {:.1f} s".format(
+            name, self._fmt_len(peak), self.units, t_peak)
         self.view_lbl.configure(text=self._view_text())
         self.live_view_btn.pack(side="left", padx=4, before=self.view_lbl)
         self.log_event("Opened flight log {} ({} rows)".format(os.path.basename(path), len(data["t"])))
@@ -180,9 +181,18 @@ class TelemetryMixin:
                 tv.insert("", "end", iid=k, values=(label, val))
 
     def _fmt_len(self, m):
+        """Altitude in the chosen unit (m, ft or mi)."""
         if m is None or not isinstance(m, (int, float)) or m != m:
             return "-"
-        return "{:.1f}".format(m * FT_PER_M if self.units == "ft" else m)
+        k, dec = ALT_UNITS[self.units]
+        return "{:.{}f}".format(m * k, dec)
+
+    def _fmt_vel(self, v):
+        """Vertical velocity in the chosen unit (m/s, ft/s or mph)."""
+        if v is None or not isinstance(v, (int, float)) or v != v:
+            return "-"
+        k, dec = VEL_UNITS[self.vel_units]
+        return "{:.{}f}".format(v * k, dec)
 
     def _update_readouts(self):
         m = self.model
@@ -203,7 +213,7 @@ class TelemetryMixin:
         u = self.units
         self.alt_lbl.configure(text="{} {}".format(self._fmt_len(lt.get("alt_m")), u))
         self.alt_sub.configure(text="max {} {}".format(self._fmt_len(m.max_alt), u))
-        self.vel_lbl.configure(text="{} {}/s".format(self._fmt_len(lt.get("vel_mps")), u))
+        self.vel_lbl.configure(text="{} {}".format(self._fmt_vel(lt.get("vel_mps")), self.vel_units))
         self.vel_sub.configure(text="estimated from altitude" if m.vel_derived else "")
         ft = m.flight_time()
         self.small["Flight time"].configure(
@@ -242,7 +252,8 @@ class TelemetryMixin:
         self.after(300, self._tick)
 
     def _draw_charts(self):
-        k = FT_PER_M if self.units == "ft" else 1.0
+        k = ALT_UNITS[self.units][0]
+        kv = VEL_UNITS[self.vel_units][0]
         if self.file_view is not None:
             d = self.file_view
             xs, alts, vels, marks = d["t"], d["alt"], d["vel"], d["events"]
@@ -259,8 +270,10 @@ class TelemetryMixin:
                 x1 = max(now, win)
                 x0 = x1 - win
         alts = [a * k for a in alts]
-        vels = [v * k for v in vels]
-        self.alt_chart.draw(xs, alts, x0, x1, self.pal, self.pal["alt"], self.units, marks, self.fonts)
-        self.vel_chart.draw(xs, vels, x0, x1, self.pal, self.pal["vel"], self.units + "/s", marks, self.fonts,
-                            labels=False)
+        vels = [v * kv for v in vels]
+        # smallest y span: 1 unit, or 1 m when the unit is bigger than that (miles)
+        self.alt_chart.draw(xs, alts, x0, x1, self.pal, self.pal["alt"], self.units, marks, self.fonts,
+                            min_span=min(1.0, k))
+        self.vel_chart.draw(xs, vels, x0, x1, self.pal, self.pal["vel"], self.vel_units, marks, self.fonts,
+                            labels=False, min_span=min(1.0, kv))
 

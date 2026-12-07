@@ -16,7 +16,7 @@ class Chart(tk.Canvas):
         self.title = title
         self.short_title = short_title or title
 
-    def draw(self, xs, ys, x0, x1, pal, color, unit, marks=(), fonts=None, labels=True):
+    def draw(self, xs, ys, x0, x1, pal, color, unit, marks=(), fonts=None, labels=True, min_span=1.0):
         """Every margin is measured from the real font sizes, so nothing overlaps when
         Windows scales text up (125%, 150%...)."""
         self.delete("all")
@@ -37,8 +37,8 @@ class Chart(tk.Canvas):
         else:
             lo, hi = 0.0, 1.0
         lo, hi = min(lo, 0.0), max(hi, 0.0)
-        if hi - lo < 1.0:
-            hi = lo + 1.0
+        if hi - lo < min_span:
+            hi = lo + min_span
         pad = (hi - lo) * 0.08
         lo, hi = lo - pad, hi + pad
         st = nice_step(hi - lo, 4)

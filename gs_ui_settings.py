@@ -103,14 +103,18 @@ class SettingsMixin:
 
         # Display
         fr = page_frame("Display")
-        ttk.Label(fr, text="Units").grid(row=1, column=0, sticky="w", pady=4)
-        ub = ttk.Frame(fr)
-        ub.grid(row=1, column=2, sticky="e")
-        ttk.Radiobutton(ub, text="Meters", value="m", variable=self.units_var).pack(side="left", padx=(0, 8))
-        ttk.Radiobutton(ub, text="Feet", value="ft", variable=self.units_var).pack(side="left")
-        ttk.Label(fr, text="Theme").grid(row=2, column=0, sticky="w", pady=4)
+        for row, label, var, opts in (
+                (1, "Altitude units", self.units_var, (("Meters", "m"), ("Feet", "ft"), ("Miles", "mi"))),
+                (2, "Velocity units", self.vel_units_var, (("m/s", "m/s"), ("ft/s", "ft/s"), ("mph", "mph")))):
+            ttk.Label(fr, text=label).grid(row=row, column=0, sticky="w", pady=4)
+            ub = ttk.Frame(fr)
+            ub.grid(row=row, column=2, sticky="e")
+            for i, (text, value) in enumerate(opts):
+                ttk.Radiobutton(ub, text=text, value=value, variable=var).pack(
+                    side="left", padx=(0, 8 if i < len(opts) - 1 else 0))
+        ttk.Label(fr, text="Theme").grid(row=3, column=0, sticky="w", pady=4)
         th = ttk.Frame(fr)
-        th.grid(row=2, column=2, sticky="e", pady=4)
+        th.grid(row=3, column=2, sticky="e", pady=4)
         lt = ttk.Label(th, text="Light", cursor="hand2")
         lt.pack(side="left", padx=(0, 6))
         lt.bind("<Button-1>", lambda e: self.dark_var.set(False))
@@ -120,12 +124,12 @@ class SettingsMixin:
         dk = ttk.Label(th, text="Dark", cursor="hand2")
         dk.pack(side="left", padx=(6, 0))
         dk.bind("<Button-1>", lambda e: self.dark_var.set(True))
-        combo_row(fr, 3, "Altitude / velocity text size", self.readout_var, list(READOUT_SIZES))
-        combo_row(fr, 4, "ARM button color (V2)", self.arm_color_var, list(ARM_COLORS))
-        combo_row(fr, 5, "Disarm button color (V2)", self.disarm_color_var, list(DISARM_COLORS))
-        combo_row(fr, 6, "Graph time window", self.window_var, [w[0] for w in WINDOWS])
-        toggle_row(fr, 7, "Sound (arming, pad check, alarms)", self.sound_var)
-        ttk.Button(fr, text="Test sounds", command=self.test_sounds).grid(row=8, column=2, sticky="e", pady=4)
+        combo_row(fr, 4, "Altitude / velocity text size", self.readout_var, list(READOUT_SIZES))
+        combo_row(fr, 5, "ARM button color (V2)", self.arm_color_var, list(ARM_COLORS))
+        combo_row(fr, 6, "Disarm button color (V2)", self.disarm_color_var, list(DISARM_COLORS))
+        combo_row(fr, 7, "Graph time window", self.window_var, [w[0] for w in WINDOWS])
+        toggle_row(fr, 8, "Sound (arming, pad check, alarms)", self.sound_var)
+        ttk.Button(fr, text="Test sounds", command=self.test_sounds).grid(row=9, column=2, sticky="e", pady=4)
 
         # Layout
         fr = page_frame("Layout")
